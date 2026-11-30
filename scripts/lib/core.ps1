@@ -3234,11 +3234,22 @@ function Get-GpToolchainVariant {
     if ($layer.PSObject.Properties["patches"]) { $patches = @($layer.patches | ForEach-Object { [string]$_ }) }
   }
   $carriedFiles = @()
+  $carriedFileHashes = @()
   $layerPath = Join-Path $Root "carry-layer.json"
   if (Test-Path -LiteralPath $layerPath -PathType Leaf) {
     $layerManifest = Get-Content -Raw -LiteralPath $layerPath | ConvertFrom-Json
     if ($layerManifest.PSObject.Properties["files"]) {
       $carriedFiles = @($layerManifest.files | ForEach-Object { ([string]$_.path) -replace '\\', '/' })
+      # v0.1.10 and later record each file's patched and stock digests.
+      $carriedFileHashes = @(
+        foreach ($file in @($layerManifest.files)) {
+          [pscustomobject]@{
+            Path = ([string]$file.path) -replace '\\', '/'
+            Sha256 = $(if ($file.PSObject.Properties["sha256"]) { ([string]$file.sha256).ToLowerInvariant() } else { $null })
+            StockSha256 = $(if ($file.PSObject.Properties["stock_sha256"]) { ([string]$file.stock_sha256).ToLowerInvariant() } else { $null })
+          }
+        }
+      )
     }
   }
   return [ordered]@{
@@ -3247,14 +3258,88 @@ function Get-GpToolchainVariant {
     carryLayerSha256 = $sha256
     patches = [string[]]$patches
     carriedFiles = [string[]]$carriedFiles
+    carriedFileHashes = @($carriedFileHashes)
   }
+}
+
+# The reusable workflow's after-setup check for toolchain-variant: patched.
+# Prints the layer's release and patch ids, or a GitHub error annotation when
+# the root doesn't report the patched variant. Returns the step's exit code.
+function Invoke-GpPatchedToolchainCheck {
+  param([string]$Root)
+
+  $info = if ([string]::IsNullOrWhiteSpace($Root)) { $null } else { Get-GpToolchainVariant -Root $Root }
+  if ($null -eq $info -or $info.variant -ne "patched") {
+    $found = if ($null -eq $info) { "no state/cli-state.json" } else { "variant '$($info.variant)'" }
+    Write-Host "::error title=toolchain-variant::toolchain-variant is 'patched', but the toolchain at $Root reports $found after setup."
+    return 1
+  }
+  Write-Host ("Toolchain variant: patched (carry layer {0}, {1} patch(es), {2} carried file(s))" -f $info.carryLayerRelease, @($info.patches).Count, @($info.carriedFiles).Count)
+  @($info.patches) | ForEach-Object { Write-Host "  patch: $_" }
+  @($info.carriedFiles) | ForEach-Object { Write-Host "  carried file: $_" }
+  return 0
+}
+
+# Files in a package payload that are the stock build of a file the patch layer
+# replaces. A payload staged from a patched toolchain should carry the patched
+# copies; a stock copy means the stage picked up the library from somewhere
+# else (an older stage, the host, a copy made before the layer), and the app
+# would quietly lose the carried fixes. Files are matched by name and judged by
+# digest against the layer's stock_sha256, which gnustep-cli-new v0.1.10 and
+# later record. Returns one entry per stock copy: RelativePath, CarriedPath.
+function Get-GpPayloadStockCarriedFiles {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$VariantInfo,
+    [Parameter(Mandatory = $true)]
+    [string]$PayloadRoot
+  )
+
+  $byName = @{}
+  foreach ($entry in @($VariantInfo["carriedFileHashes"])) {
+    if ($null -eq $entry -or [string]::IsNullOrWhiteSpace([string]$entry.StockSha256)) {
+      continue
+    }
+    $name = Split-Path -Leaf $entry.Path
+    if (-not $byName.ContainsKey($name)) {
+      $byName[$name] = [System.Collections.Generic.List[object]]::new()
+    }
+    $byName[$name].Add($entry) | Out-Null
+  }
+  if ($byName.Count -eq 0 -or -not (Test-Path -LiteralPath $PayloadRoot -PathType Container)) {
+    return @()
+  }
+
+  $rootFull = [System.IO.Path]::GetFullPath($PayloadRoot).TrimEnd('/', '\')
+  $found = [System.Collections.Generic.List[object]]::new()
+  foreach ($file in @(Get-ChildItem -LiteralPath $rootFull -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    if (-not $byName.ContainsKey($file.Name)) {
+      continue
+    }
+    try {
+      $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    } catch {
+      continue
+    }
+    foreach ($entry in $byName[$file.Name]) {
+      if ($digest -eq $entry.StockSha256 -and $digest -ne $entry.Sha256) {
+        $found.Add([pscustomobject]@{
+          RelativePath = ($file.FullName.Substring($rootFull.Length).TrimStart('/', '\') -replace '\\', '/')
+          CarriedPath = $entry.Path
+        }) | Out-Null
+        break
+      }
+    }
+  }
+  return @($found)
 }
 
 # Checks the reusable workflow's toolchain-variant input before setup runs.
 # Returns $null when the request is fine, else the reason it can't work:
 # an unknown value, `patched` on a backend whose toolchain has no patch layer
-# (only Windows has one), or `patched` with a stable gnustep-cli-new manifest
-# older than v0.1.9, which has no layer. A manifest URL that isn't a release
+# (Windows has one from gnustep-cli-new v0.1.9, Linux from v0.1.10; macOS has
+# none), or `patched` with a stable gnustep-cli-new manifest older than the
+# first release with a layer for that backend. A manifest URL that isn't a release
 # asset (a mirror, a -dev build) isn't judged; setup reports it.
 function Get-GpToolchainVariantProblem {
   param(
@@ -3270,14 +3355,20 @@ function Get-GpToolchainVariantProblem {
   if ($value -eq "stock") {
     return $null
   }
-  if ($Backend -ne "msi") {
-    return "toolchain-variant 'patched' needs the MSI backend: gnustep-cli-new has a patch layer only for its Windows toolchain, so the $Backend toolchain is always stock."
+  $minimum = switch ($Backend) {
+    "msi" { [version]::new(0, 1, 9) }
+    "appimage" { [version]::new(0, 1, 10) }
+    default { $null }
   }
+  if ($null -eq $minimum) {
+    return "toolchain-variant 'patched' needs the MSI or AppImage backend: gnustep-cli-new has patch layers only for its Windows and Linux toolchains, so the $Backend toolchain is always stock."
+  }
+  $minimumTag = "v{0}" -f $minimum
   $tag = Get-GpGnustepCliReleaseTag -Url $ManifestUrl
   if ($tag -and $tag -match '^v(\d+)\.(\d+)\.(\d+)$') {
     $version = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
-    if ($version -lt [version]::new(0, 1, 9)) {
-      return "toolchain-variant 'patched' needs gnustep-cli-new v0.1.9 or later, but gnustep-cli-manifest-url is $tag, which has no patch layer. Pin the v0.1.9 manifest, bootstrap URL and digests (docs/gnustep-cli-new-integration.md)."
+    if ($version -lt $minimum) {
+      return "toolchain-variant 'patched' with the $Backend backend needs gnustep-cli-new $minimumTag or later, but gnustep-cli-manifest-url is $tag, which has no patch layer for it. Pin the $minimumTag (or later) manifest, bootstrap URL and digests (docs/gnustep-cli-new-integration.md)."
     }
   }
   return $null

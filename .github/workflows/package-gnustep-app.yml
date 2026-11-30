@@ -87,8 +87,8 @@ on:
         type: string
         default: "4bd3e6bf4e9e21688424a776bd35dd29d9bca2dd66697354d2ffaf7ef1769975"
       # "stock" or "patched". patched lays gnustep-cli-new's patch layer (carried
-      # GNUstep fixes) over the Windows toolchain: MSI only, and it needs a
-      # gnustep-cli-new v0.1.9 or later manifest and bootstrap.
+      # GNUstep fixes) over the toolchain: MSI with a gnustep-cli-new v0.1.9 or
+      # later manifest and bootstrap, AppImage with v0.1.10 or later. Not DMG.
       toolchain-variant:
         required: false
         type: string
@@ -642,15 +642,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          . (Join-Path $env:GITHUB_WORKSPACE '.gnustep-packager-toolkit\scripts\lib\core.ps1')
-          $info = Get-GpToolchainVariant -Root $env:GP_GNUSTEP_CLI_ROOT
-          if ($null -eq $info -or $info.variant -ne "patched") {
-            $found = if ($null -eq $info) { "no state/cli-state.json" } else { "variant '$($info.variant)'" }
-            Write-Host "::error title=toolchain-variant::toolchain-variant is 'patched', but the toolchain at $env:GP_GNUSTEP_CLI_ROOT reports $found after setup."
-            exit 1
-          }
-          Write-Host ("Toolchain variant: patched (carry layer {0}, {1} patch(es), {2} carried file(s))" -f $info.carryLayerRelease, @($info.patches).Count, @($info.carriedFiles).Count)
-          @($info.patches) | ForEach-Object { Write-Host "  patch: $_" }
+          . (Join-Path $env:GITHUB_WORKSPACE '.gnustep-packager-toolkit/scripts/lib/core.ps1')
+          exit (Invoke-GpPatchedToolchainCheck -Root $env:GP_GNUSTEP_CLI_ROOT)
 
       - name: Lay Manifest MSYS2 Libraries Over The Toolchain
         if: ${{ inputs.backend == 'msi' && !inputs.skip-default-host-setup && steps.manifest.outputs.manifest_msys2_packages != '' }}
@@ -772,6 +765,7 @@ jobs:
           GP_GNUSTEP_CLI_LOG_ROOT: ${{ steps.manifest.outputs.log_root }}/gnustep-cli-new
           GP_GNUSTEP_CLI_SMOKE_ROOT: ${{ runner.temp }}/gnustep-cli-new-smoke
           GP_GNUSTEP_CLI_HOST_KIND: linux-ubuntu-appimage
+          GP_TOOLCHAIN_VARIANT: ${{ inputs.toolchain-variant }}
         run: |
           set -euo pipefail
           if [ -z "${GP_GNUSTEP_CLI_ROOT:-}" ]; then
@@ -788,6 +782,16 @@ jobs:
             echo "GP_GNUSTEP_CLI_ROOT=${GP_GNUSTEP_CLI_ROOT}"
             echo "GP_GNUSTEP_CLI_MANIFEST_URL=${GP_GNUSTEP_CLI_MANIFEST_URL}"
           } >> "$GITHUB_ENV"
+
+      # The Linux twin of the MSI path's check: the patch layer must be laid
+      # before anything builds against it.
+      - name: Check Toolchain Variant (Linux)
+        if: ${{ inputs.backend == 'appimage' && !inputs.skip-default-host-setup && inputs.toolchain-variant == 'patched' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE '.gnustep-packager-toolkit/scripts/lib/core.ps1')
+          exit (Invoke-GpPatchedToolchainCheck -Root $env:GP_GNUSTEP_CLI_ROOT)
 
       # Which GNUstep the app will compile against. The number alone can
       # mislead: Linux toolchains are built from upstream master, Windows ships

@@ -423,6 +423,27 @@ jobs:
       artifact-name: sample-gui-patched-variant
       artifact-retention-days: 7
 
+  # The Linux fixture on gnustep-cli-new's patched Linux toolchain (v0.1.10
+  # and later carry a Linux layer; this pins v0.1.11): the bootstrap's
+  # --variant patched lays the layer, the workflow checks state/cli-state.json
+  # says "patched", and AppImage validation refuses stock copies of the
+  # layer's files. The default pin stays v0.1.8 (stock).
+  linux-patched-variant-reusable-workflow:
+    uses: ./.github/workflows/package-gnustep-app.yml
+    with:
+      manifest-path: examples/sample-linux/package.manifest.json
+      backend: appimage
+      toolchain-variant: patched
+      gnustep-cli-manifest-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.11/release-manifest.json
+      gnustep-cli-bootstrap-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.11/gnustep-bootstrap.sh
+      gnustep-cli-bootstrap-sha256: bbfe4e9451aaf5f1590ab843cd7856c83f3b44ca78414da570760deebb416b81
+      gnustep-cli-bootstrap-ps1-sha256: 9fe0a9fe2742f36cc3efd5c8e7a73528e4f325df78b1d54749a8336fdc5bf700
+      run-validation: true
+      run-smoke: true
+      appimage-clean-smoke-image: ubuntu:24.04
+      artifact-name: sample-linux-patched-variant
+      artifact-retention-days: 7
+
   # The same sample with one CLANG64 library under
   # hostDependencies.windows.msys2Packages (libvterm). Its build fails unless the
   # gnustep-cli-new toolchain's own pkg-config finds vterm, as `gnustep build`
