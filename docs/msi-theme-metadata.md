@@ -1,6 +1,6 @@
 # MSI Theme Metadata (design proposal)
 
-Status: proposal, 2026-11-30. Not implemented. It closes theme-bundling gap 4
+Status: design agreed with gnustep-themes, 2026-11-30 (see Decisions). Not implemented. It closes theme-bundling gap 4
 (`docs/theme-bundling.md`). It needs the theme-settings framework's owner
 (gnustep-themes) to agree on the format, as the AppImage one was agreed.
 
@@ -76,20 +76,62 @@ so the sha256 is the shipped file's. A stale sidecar is removed when the build
 has no themes, as for the AppImage. A binding check,
 `Test-GpMsiThemeSidecarBinding`, mirrors the AppImage one.
 
-## Questions for gnustep-themes
+## Decisions (gnustep-themes, 2026-11-30)
 
-1. **Shape:** (a) `schema: 1` plus an `msi` key, or (b) `schema: 2` with a
-   generic `artifact`?
-2. **Phase 2 need:** does the configurator need the sidecar on Windows, or is
-   the installed report (phase 1) enough? If phase 1 is enough, phase 2 can
-   wait.
-3. **Defaults store:** on Windows, gnustep-base keeps user defaults in the
-   registry (`HKCU\Software\GNUstep\...`) unless the defaults format is
-   changed. The report can say which store the launcher's `defaults.exe`
-   writes to. Does the configurator want that named in `defaults`
-   (`store: "registry"`)?
-4. **Installed paths:** paths relative to `INSTALLDIR`, with backslashes or
-   forward slashes? The AppImage report uses forward slashes.
+gnustep-themes owns the reader (Theme Settings, `GTSAppImageSidecar.m`) and
+answered the four questions:
+
+1. **Sidecar shape: `schema: 2` with a generic `artifact`.** It looks like
+   `{ kind, fileName, sizeBytes, sha256, ...kind-specific }`. The keys keep
+   their schema-1 names: `themes[]`, `defaults{seeds, seedDomain,
+   globalDefaultsTheme, env}`, `app{runtimeDomainHint,
+   runtimeDomainHintSource}` and `package{id}`. Only the binding moves.
+   - The AppImage sidecar **stays at schema 1**, because every shipped Theme
+     Settings rejects any other schema. It moves to schema 2 only after a
+     Theme Settings release that reads it.
+   - Today's reader refuses an MSI sidecar cleanly ("unsupported sidecar
+     schema 2").
+2. **Phase 1 only for now.** The Windows editor is read-only, and there's no
+   consumer for an MSI that hasn't been installed. Phase 2 is held. When
+   gnustep-themes adds an "installed MSI" view, it will read
+   `<INSTALLDIR>/metadata/gnustep-packager-theme-report.json`, and it will
+   say before it depends on fields there.
+3. **Name the defaults store, as the packaged runtime really uses it.** Don't
+   assume the registry. gnustep-themes measured MSYS2 CLANG64 GNUstep:
+   `defaults write` wrote `%USERPROFILE%\GNUstep\Defaults\<domain>.plist`
+   and nothing under `HKCU\Software\GNUstep`, because that GNUstep.conf has
+   `GNUSTEP_USER_DEFAULTS_DIR=GNUstep/Defaults`. `:REGISTRY:` there would
+   mean the registry. The report gets:
+
+   ```jsonc
+   "defaults": {
+     "store": {
+       "kind": "files",            // or "registry"
+       "source": "GNUstep.conf",   // or "build-default"
+       "userDefaultsDir": "GNUstep/Defaults",  // files only, as configured, relative to the user's home
+       "verified": false           // true only if a packaging test saw a write land there
+     }
+   }
+   ```
+
+   The editor refuses to edit a registry store, so this field lets it say
+   "can't edit" for the right reason.
+4. **Paths:** forward slashes, relative to `INSTALLDIR`: no drive letter,
+   leading slash, `..` or backslash. The binding's `fileName` stays a plain
+   file name.
+
+### Phase 1, as it will be built
+
+- **The generator:** `New-GpThemeReport -PayloadPrefix` (`usr/` for the
+  AppImage, `""` for the MSI). It writes a formatVersion 2 report into the
+  MSI's harvested stage copy before WiX runs.
+- **`defaults.store`:** read from the payload's GNUstep.conf. If the conf
+  doesn't set it, the source is `build-default`. `verified` becomes `true`
+  only where the MSI smoke checks that the launcher's seed landed in that
+  store. Until such a check exists, it stays `false`.
+- **The AppImage report** gets the same `defaults.store` field
+  (`kind: "files"` from its GNUstep.conf). Its sidecar stays at schema 1.
+- **No sidecar beside the MSI** until gnustep-themes asks for one.
 
 ## Not Proposed
 
