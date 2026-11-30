@@ -1,8 +1,8 @@
-# MSI Theme Metadata (design proposal)
+# MSI Theme Metadata (design)
 
-Status: design agreed with gnustep-themes, 2026-11-30 (see Decisions). Not implemented. It closes theme-bundling gap 4
-(`docs/theme-bundling.md`). It needs the theme-settings framework's owner
-(gnustep-themes) to agree on the format, as the AppImage one was agreed.
+Status: agreed with gnustep-themes on 2026-11-30, but not implemented yet. The
+format is in **Decisions** below, which overrides anything earlier in this
+note. It closes theme-bundling gap 4 (`docs/theme-bundling.md`).
 
 ## The Gap
 
@@ -61,17 +61,9 @@ There are two readers, then:
 
 ### Phase 2: `<artifact-base>.themes.json` beside the MSI
 
-The same document as the AppImage sidecar, with the artifact block for an
-MSI. Two shapes to choose between (question 1 below):
-
-- **(a)** Keep `schema: 1` and add an `msi` object in place of `appimage`:
-  `{ fileName, sizeBytes, sha256, architecture, productVersion, upgradeCode }`.
-  A reader picks whichever key is present.
-- **(b)** `schema: 2` with a generic `artifact: { kind: "msi" | "appimage",
-  fileName, sizeBytes, sha256, architecture, ... }`. The AppImage would then
-  move to schema 2 too, or write both shapes for a while.
-
-Either way, it's written after WiX (and after signing, when signing is on),
+**Held** (Decision 2). When it's built, it uses `schema: 2` with a generic
+`artifact: { kind: "msi", fileName, sizeBytes, sha256, ... }` binding
+(Decision 1), never an `msi` key under schema 1. It's written after WiX (and after signing, when signing is on),
 so the sha256 is the shipped file's. A stale sidecar is removed when the build
 has no themes, as for the AppImage. A binding check,
 `Test-GpMsiThemeSidecarBinding`, mirrors the AppImage one.
@@ -106,9 +98,10 @@ answered the four questions:
    ```jsonc
    "defaults": {
      "store": {
-       "kind": "files",            // or "registry"
+       "kind": "files",            // "files", "registry", or "unknown"
        "source": "GNUstep.conf",   // or "build-default"
-       "userDefaultsDir": "GNUstep/Defaults",  // files only, as configured, relative to the user's home
+       "userDefaultsDir": "GNUstep/Defaults",  // files only: verbatim from GNUstep.conf
+       "relative": true,           // files only: false when userDefaultsDir is absolute; a relative value is under the user's home
        "verified": false           // true only if a packaging test saw a write land there
      }
    }
@@ -125,12 +118,18 @@ answered the four questions:
 - **The generator:** `New-GpThemeReport -PayloadPrefix` (`usr/` for the
   AppImage, `""` for the MSI). It writes a formatVersion 2 report into the
   MSI's harvested stage copy before WiX runs.
-- **`defaults.store`:** read from the payload's GNUstep.conf. If the conf
-  doesn't set it, the source is `build-default`. `verified` becomes `true`
+- **`defaults.store`:** read from the payload's GNUstep.conf. When the conf
+  sets `GNUSTEP_USER_DEFAULTS_DIR`, `kind` is `registry` for `:REGISTRY:`, and
+  `files` otherwise, with `userDefaultsDir` verbatim and `relative` saying
+  whether it's absolute. When the conf doesn't set it, the store is whatever
+  gnustep-base was built with, which the payload can't show: `kind: "unknown"`,
+  `source: "build-default"`. A wrong `files` would send the editor to a store
+  that isn't there. `verified` becomes `true`
   only where the MSI smoke checks that the launcher's seed landed in that
   store. Until such a check exists, it stays `false`.
-- **The AppImage report** gets the same `defaults.store` field
-  (`kind: "files"` from its GNUstep.conf). Its sidecar stays at schema 1.
+- **The AppImage report** gets the same `defaults.store` field, with the same
+  name and shape, worked out from its GNUstep.conf the same way. Its sidecar
+  can carry it too, still at schema 1: shipped readers ignore unknown keys.
 - **No sidecar beside the MSI** until gnustep-themes asks for one.
 
 ## Not Proposed
