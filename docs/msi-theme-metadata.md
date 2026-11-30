@@ -1,8 +1,10 @@
 # MSI Theme Metadata (design)
 
-Status: agreed with gnustep-themes on 2026-11-30, but not implemented yet. The
-format is in **Decisions** below, which overrides anything earlier in this
-note. It closes theme-bundling gap 4 (`docs/theme-bundling.md`).
+Status: agreed with gnustep-themes on 2026-11-30. Phase 1 is implemented
+(`Write-GpMsiThemeReport`, `New-GpThemeReport`,
+`Get-GpDefaultsStoreDescriptor`); phase 2 is held. The format is in
+**Decisions** below, which overrides anything earlier in this note. It covers
+theme-bundling gap 4 (`docs/theme-bundling.md`).
 
 ## The Gap
 
@@ -131,6 +133,14 @@ answered the four questions:
   name and shape, worked out from its GNUstep.conf the same way. Its sidecar
   can carry it too, still at schema 1: shipped readers ignore unknown keys.
 - **No sidecar beside the MSI** until gnustep-themes asks for one.
+- **The MSI's GNUstep.conf:** gnustep-base on Windows finds GNUstep.conf
+  relative to its own DLL. The report reads
+  `runtime/etc/GNUstep/GNUstep.conf` (the MSYS2 layout), else the payload's
+  only `etc/GNUstep/GNUstep.conf`. With none, or more than one, the store is
+  `unknown`.
+- **`search`** in the MSI report has `gnustepConfig: false`, because the
+  packager writes no GNUstep.conf for the MSI, and
+  `order: ["user", "host-configured"]`: the runtime's own conf decides.
 
 ## Not Proposed
 

@@ -1765,6 +1765,57 @@ function Write-GpMsiLauncherConfig {
   return $configPath
 }
 
+# The GNUstep.conf the installed runtime reads, as text, or $null when the
+# payload has none it can point to. gnustep-base on Windows looks for it
+# relative to its own DLL; an MSYS2-style runtime keeps it at
+# runtime/etc/GNUstep/GNUstep.conf. Otherwise a single etc/GNUstep/GNUstep.conf
+# anywhere in the payload is taken; with none, or several, it's unknown.
+function Get-GpMsiPayloadGnustepConfText {
+  param([Parameter(Mandatory = $true)][string]$InstallRoot)
+
+  $preferred = Join-Path $InstallRoot (Join-Path "runtime" (Join-Path "etc" (Join-Path "GNUstep" "GNUstep.conf")))
+  if (Test-Path -LiteralPath $preferred -PathType Leaf) {
+    return (Get-Content -Raw -LiteralPath $preferred)
+  }
+  $found = @(Get-ChildItem -LiteralPath $InstallRoot -Recurse -File -Filter "GNUstep.conf" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Directory.Name -eq "GNUstep" -and $_.Directory.Parent -and $_.Directory.Parent.Name -eq "etc" })
+  if ($found.Count -eq 1) {
+    return (Get-Content -Raw -LiteralPath $found[0].FullName)
+  }
+  return $null
+}
+
+# Writes the formatVersion 2 theme report into the MSI install tree's metadata
+# root (docs/msi-theme-metadata.md, phase 1), replacing the v1 copy staged
+# there. The stage's own v1 report, which the theme-reuse check reads, is
+# untouched. Paths are relative to INSTALLDIR with forward slashes. Returns its
+# path, or $null when the payload has no themes.
+function Write-GpMsiThemeReport {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Context,
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [Parameter(Mandatory = $true)][string]$MetadataRoot,
+    [string]$LogPath
+  )
+
+  $reportPath = Join-Path $MetadataRoot "gnustep-packager-theme-report.json"
+  $existing = $null
+  if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+    try { $existing = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable } catch { $existing = $null }
+  }
+  $launch = Get-GpLaunchContract -Context $Context
+  $report = New-GpThemeReport -PayloadRoot $InstallRoot -ExistingReport $existing -Package $Context.Manifest["package"] `
+    -EntryRelativePath $launch.EntryRelativePath -AppDefaults (Get-GpMsiAppDomainDefaults -Context $Context) `
+    -LaunchEnvironment $launch.Environment -GnustepConfig $null -PayloadPrefix "" -Backend "msi" `
+    -GnustepConfText (Get-GpMsiPayloadGnustepConfText -InstallRoot $InstallRoot)
+  if ($null -eq $report) { return $null }
+  Write-GpJsonDocument -Document $report -Path $reportPath
+  if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Wrote theme report (formatVersion 2, {0} theme(s), defaults store {1}): {2}" -f @($report["themes"]).Count, $report["defaults"]["store"]["kind"], $reportPath)
+  }
+  return $reportPath
+}
+
 function Prepare-GpMsiInstallTree {
   param(
     [Parameter(Mandatory = $true)]
@@ -1808,6 +1859,7 @@ function Prepare-GpMsiInstallTree {
   if (-not [string]::IsNullOrWhiteSpace($updateRuntimeConfigPath)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Generated updater runtime config: {0}" -f $updateRuntimeConfigPath)
   }
+  $themeReportPath = Write-GpMsiThemeReport -Context $Context -InstallRoot $WorkPaths.InstallRoot -MetadataRoot $metadataRoot -LogPath $LogPath
   $packageContract = Invoke-GpPackageContractAssertions -Context $Context -Scope "package" -Backend "msi" -RootPath $WorkPaths.InstallRoot
   foreach ($line in @($packageContract.Lines)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Package contract: {0}" -f $line)
@@ -1837,6 +1889,7 @@ function Prepare-GpMsiInstallTree {
     LauncherConfigPath = $launcherConfigPath
     NoticeReportPath = $noticeReport.ReportPath
     UpdateRuntimeConfigPath = $updateRuntimeConfigPath
+    ThemeReportPath = $themeReportPath
     RuntimeNotices = @($noticeReport.Entries)
     UnresolvedDependencies = [string[]]@($runtimeClosure.UnresolvedDependencies)
     IgnoredRuntimeDependencies = [string[]]@($runtimeClosure.IgnoredDependencies)

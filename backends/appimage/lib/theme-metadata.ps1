@@ -528,7 +528,8 @@ function Get-GpThemeDefaultsDescriptor {
     $AppDefaults,
     $LaunchEnvironment,
     $GlobalDefaultTheme,
-    $RuntimeDomainHint
+    $RuntimeDomainHint,
+    [AllowNull()][string]$GnustepConfText
   )
 
   $seedDomain = $null
@@ -564,7 +565,46 @@ function Get-GpThemeDefaultsDescriptor {
     seeds = @($seeds)
     env = @($envEntries)
     globalDefaultsTheme = $globalTheme
+    store = Get-GpDefaultsStoreDescriptor -GnustepConfText $GnustepConfText
   }
+}
+
+# Where the packaged runtime keeps user defaults, from the GNUstep.conf the app
+# reads (agreed with gnustep-themes, docs/msi-theme-metadata.md):
+#   - GNUSTEP_USER_DEFAULTS_DIR=:REGISTRY:  -> kind "registry";
+#   - any other value                       -> kind "files", the value verbatim,
+#     with relative = $false when it's absolute (gnustep-base reads a relative
+#     value under the user's home);
+#   - unset, or no GNUstep.conf the payload can show -> kind "unknown",
+#     source "build-default": gnustep-base's compiled-in default applies, and
+#     the payload can't tell what that is.
+# verified is $true only when a packaging test saw a write land in the store.
+# Nothing does that yet, so it is always $false.
+function Get-GpDefaultsStoreDescriptor {
+  param([AllowNull()][string]$GnustepConfText)
+
+  $value = $null
+  if (-not [string]::IsNullOrEmpty($GnustepConfText)) {
+    foreach ($line in ($GnustepConfText -split "\r?\n")) {
+      $trimmed = $line.Trim()
+      if ($trimmed -eq "" -or $trimmed.StartsWith("#")) { continue }
+      if ($trimmed -match '^GNUSTEP_USER_DEFAULTS_DIR\s*=\s*(.*)$') {
+        $value = $Matches[1].Trim()
+        if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+          $value = $value.Substring(1, $value.Length - 2)
+        }
+      }
+    }
+  }
+
+  if ([string]::IsNullOrEmpty($value)) {
+    return [ordered]@{ kind = "unknown"; source = "build-default"; userDefaultsDir = $null; relative = $null; verified = $false }
+  }
+  if ($value -eq ":REGISTRY:") {
+    return [ordered]@{ kind = "registry"; source = "GNUstep.conf"; userDefaultsDir = $null; relative = $null; verified = $false }
+  }
+  $absolute = $value.StartsWith("/") -or $value.StartsWith("\") -or ($value -match '^[A-Za-z]:')
+  return [ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = $value; relative = (-not $absolute); verified = $false }
 }
 
 function Get-GpThemeSearchDescriptor {
@@ -586,7 +626,10 @@ function Get-GpThemeSearchDescriptor {
 # The formatVersion 2 report: v1's fields (from the payload's existing report,
 # when themeInputs wrote one) plus the new fields, for every theme in the
 # payload. Returns $null when the payload has no themes and no v1 report.
-function New-GpAppImageThemeReport {
+# PayloadPrefix is where the stage's roots sit in the payload: "usr/" in an
+# AppDir, "" in an MSI install tree (paths relative to INSTALLDIR).
+# GnustepConfText is the GNUstep.conf the app reads, for defaults.store.
+function New-GpThemeReport {
   param(
     [Parameter(Mandatory = $true)][string]$PayloadRoot,
     $ExistingReport,
@@ -594,7 +637,10 @@ function New-GpAppImageThemeReport {
     [Parameter(Mandatory = $true)][string]$EntryRelativePath,
     $AppDefaults,
     $LaunchEnvironment,
-    $GnustepConfig
+    $GnustepConfig,
+    [AllowEmptyString()][string]$PayloadPrefix = "usr/",
+    [string]$Backend = "appimage",
+    [AllowNull()][string]$GnustepConfText
   )
 
   $bundles = @(Find-GpPayloadThemeBundles -PayloadRoot $PayloadRoot)
@@ -612,10 +658,10 @@ function New-GpAppImageThemeReport {
   foreach ($v1 in $v1Themes) {
     $item = [ordered]@{}
     foreach ($key in @($v1.Keys)) { $item[$key] = $v1[$key] }
-    # v1's stagedPath is relative to the stage root, which the AppDir copies under usr/.
+    # v1's stagedPath is relative to the stage root, which the payload copies under PayloadPrefix.
     $payloadPath = $null
     if (-not [string]::IsNullOrWhiteSpace([string]$v1["stagedPath"])) {
-      $payloadPath = "usr/" + (([string]$v1["stagedPath"]) -replace "\\", "/").TrimStart("/")
+      $payloadPath = $PayloadPrefix + (([string]$v1["stagedPath"]) -replace "\\", "/").TrimStart("/")
     }
     if ($null -ne $payloadPath -and $byPath.ContainsKey($payloadPath)) {
       $descriptor = Get-GpThemeBundleDescriptor -BundlePath $byPath[$payloadPath] -PayloadRoot $PayloadRoot
@@ -636,8 +682,8 @@ function New-GpAppImageThemeReport {
       source = $null
       required = $false
       default = $false
-      backend = "appimage"
-      stagedPath = $(if ($path.StartsWith("usr/", [System.StringComparison]::Ordinal)) { $path.Substring(4) } else { $path })
+      backend = $Backend
+      stagedPath = $(if ($PayloadPrefix -ne "" -and $path.StartsWith($PayloadPrefix, [System.StringComparison]::Ordinal)) { $path.Substring($PayloadPrefix.Length) } else { $path })
       executable = $null
       info = $null
       resources = @()
@@ -648,8 +694,8 @@ function New-GpAppImageThemeReport {
     $themes.Add($item) | Out-Null
   }
 
-  $app = Get-GpAppRuntimeDomainHint -PayloadRoot $PayloadRoot -EntryRelativePath ("usr/" + ($EntryRelativePath -replace "\\", "/").TrimStart("/"))
-  $defaults = Get-GpThemeDefaultsDescriptor -AppDefaults $AppDefaults -LaunchEnvironment $LaunchEnvironment -GlobalDefaultTheme $(if ($null -ne $GnustepConfig) { $GnustepConfig.DefaultTheme } else { $null }) -RuntimeDomainHint $app["runtimeDomainHint"]
+  $app = Get-GpAppRuntimeDomainHint -PayloadRoot $PayloadRoot -EntryRelativePath ($PayloadPrefix + ($EntryRelativePath -replace "\\", "/").TrimStart("/"))
+  $defaults = Get-GpThemeDefaultsDescriptor -AppDefaults $AppDefaults -LaunchEnvironment $LaunchEnvironment -GlobalDefaultTheme $(if ($null -ne $GnustepConfig) { $GnustepConfig.DefaultTheme } else { $null }) -RuntimeDomainHint $app["runtimeDomainHint"] -GnustepConfText $GnustepConfText
 
   return [ordered]@{
     formatVersion = 2
@@ -660,6 +706,22 @@ function New-GpAppImageThemeReport {
     search = Get-GpThemeSearchDescriptor -GnustepConfig $GnustepConfig
     themes = @($themes.ToArray())
   }
+}
+
+# The AppImage's report: New-GpThemeReport with the AppDir's usr/ prefix.
+function New-GpAppImageThemeReport {
+  param(
+    [Parameter(Mandatory = $true)][string]$PayloadRoot,
+    $ExistingReport,
+    [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Package,
+    [Parameter(Mandatory = $true)][string]$EntryRelativePath,
+    $AppDefaults,
+    $LaunchEnvironment,
+    $GnustepConfig,
+    [AllowNull()][string]$GnustepConfText
+  )
+  return New-GpThemeReport -PayloadRoot $PayloadRoot -ExistingReport $ExistingReport -Package $Package -EntryRelativePath $EntryRelativePath `
+    -AppDefaults $AppDefaults -LaunchEnvironment $LaunchEnvironment -GnustepConfig $GnustepConfig -PayloadPrefix "usr/" -Backend "appimage" -GnustepConfText $GnustepConfText
 }
 
 # The sidecar: the report's discovery fields, bound to one AppImage file.
@@ -734,9 +796,16 @@ function Write-GpAppImageThemeReport {
     try { $existing = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable } catch { $existing = $null }
   }
   $launch = Get-GpLaunchContract -Context $Context
+  # The GNUstep.conf AppRun points gnustep-base at, when the backend writes one.
+  $confText = $null
+  if ($null -ne $Config.GnustepConfig -and [bool]$Config.GnustepConfig.Enabled) {
+    $layout = Get-GpAppImageGnustepConfigLayout -Config $Config
+    $confPath = Join-Path (Join-Path $AppDirRoot "usr") (($layout.PlainDirRelative -replace "/", [System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar + "GNUstep.conf")
+    if (Test-Path -LiteralPath $confPath -PathType Leaf) { $confText = Get-Content -Raw -LiteralPath $confPath }
+  }
   $report = New-GpAppImageThemeReport -PayloadRoot $AppDirRoot -ExistingReport $existing -Package $Context.Manifest["package"] `
     -EntryRelativePath $launch.EntryRelativePath -AppDefaults (Get-GpAppImageAppDomainDefaults -Context $Context) `
-    -LaunchEnvironment $launch.Environment -GnustepConfig $Config.GnustepConfig
+    -LaunchEnvironment $launch.Environment -GnustepConfig $Config.GnustepConfig -GnustepConfText $confText
   if ($null -eq $report) { return $null }
   Write-GpJsonDocument -Document $report -Path $reportPath
   Write-GpAppImageLogLine -LogPath $LogPath -Message ("Wrote theme report (formatVersion 2, {0} theme(s)): {1}" -f @($report["themes"]).Count, $reportPath)

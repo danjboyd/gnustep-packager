@@ -103,9 +103,10 @@ So:
 4. **The MSI has no theme sidecar.** `<artifact-base>.themes.json`
    (`docs/appimage-theme-metadata.md`) is AppImage-only. The in-payload
    `metadata/gnustep-packager-theme-report.json` is written for both.
-   `docs/msi-theme-metadata.md` proposes a design (a formatVersion 2 report
-   in the MSI payload first, then a sidecar), with questions for
-   gnustep-themes.
+   Since 2026-11-30 the MSI payload's report is formatVersion 2, like the
+   AppImage's (`docs/msi-theme-metadata.md`, phase 1, agreed with
+   gnustep-themes). A sidecar beside the `.msi` is held until a reader needs
+   one.
 5. **DMG:** `themeInputs` for macOS aren't provisioned into a native app
    bundle. The backend notes that and ignores them.
 
