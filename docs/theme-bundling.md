@@ -86,14 +86,12 @@ So:
    That matches the fontconfig enumerator's fallback order
    (`FCFontEnumerator -defaultSystemFontName`: DejaVuSans, then Bitstream
    Vera, FreeSans, Tahoma).
-2. **A repository with several themes needs `build.command`.**
-   funthemes has no top-level makefile; Gumdrop builds from `Themes/Gumdrop`
-   and uses `../../Shared`. The default build command, `make clean; make;
-   make install ...`, runs at the checkout's root. A manifest can set
-   `build.command`, for example
-   as in the sketch below, but it then has to pass the install path that the
-   default command fills in. A
-   `themeInputs[].sourceSubdirectory` field would remove that.
+2. **A repository with several themes: done.**
+   `themeInputs[].sourceSubdirectory` names where in the checkout the build
+   runs, for example `Themes/Gumdrop` for funthemes. The default
+   `make clean; make; make install ...` then runs there, with the install
+   path filled in. The whole repository is still checked out, so the theme's
+   `../../Shared` resolves.
 3. **Gumdrop's look on Windows is untested.** Its README and checks cover X11:
    client-decorated windows, `GSBackBorderlessWindowAlpha` and popover
    shadows. The win32 server ignores those X11 defaults, so Gumdrop may draw
@@ -157,7 +155,7 @@ it. That needs no host package at all.
       "platforms": ["linux", "windows"],
       "required": true,
       "default": true,
-      "build": { "command": "cd Themes/Gumdrop && make clean && make && make install GNUSTEP_INSTALLATION_DOMAIN=USER GNUSTEP_HOME=\"$GNUSTEP_HOME\"" }
+      "sourceSubdirectory": "Themes/Gumdrop"
     }
   ],
   "backends": {
@@ -220,7 +218,8 @@ AppImage.
 
 ### Theme build commands
 
-The build shell's environment sets `GNUSTEP_HOME` to the theme's install
+The build runs in the theme's source, or in its `sourceSubdirectory`. The
+build shell's environment sets `GNUSTEP_HOME` to the theme's install
 root (`Get-GpThemeBuildShellConfig`), and the command passes it to
 `make install` explicitly because gnustep-make otherwise uses `$(HOME)`. The
 default command writes the path literally because `GNUstep.sh` unsets
