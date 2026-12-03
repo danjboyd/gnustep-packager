@@ -2728,6 +2728,12 @@ function Test-GpMsiDefaultsStoreSeed {
         $registryPath = Find-GpMsiRegistryDefaultsSeed -Domain $domain -Theme $theme
         if ($registryPath) { $found = $registryPath }
       }
+      if (-not $found) {
+        # Log-only hint: any <domain>.plist under the profile, so a reader
+        # can see where this runtime's compiled-in default put it.
+        $hints = @(Get-ChildItem -LiteralPath $homeDirectory -Recurse -File -Filter ($domain + ".plist") -ErrorAction SilentlyContinue | Select-Object -First 5 -ExpandProperty FullName)
+        Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store hint: {0}" -f $(if ($hints.Count) { [string]::Join("; ", $hints) } else { "no $domain.plist under $homeDirectory; HOME=$($env:HOME)" }))
+      }
     }
   }
 
