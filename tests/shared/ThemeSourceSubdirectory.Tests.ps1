@@ -12,8 +12,10 @@ Describe "Theme input sourceSubdirectory" {
     function New-GpSubdirectoryContext {
       param(
         [Parameter(Mandatory = $true)][string]$TempRoot,
-        [Parameter(Mandatory = $true)][string]$Workspace,
-        [string]$SourceSubdirectory
+        [string]$Workspace,
+        [string]$SourceSubdirectory,
+        [string]$Repo,
+        [string]$Ref
       )
 
       $manifest = Get-GpJsonFile -Path $script:baseManifestPath
@@ -26,13 +28,13 @@ Describe "Theme input sourceSubdirectory" {
       $manifest["outputs"]["validationRoot"] = (Join-Path $TempRoot "dist/validation")
       $themeInput = [ordered]@{
         name = "SubTheme"
-        workspacePath = $Workspace
         platforms = @("linux")
         required = $true
         default = $false
         # Leaves a marker where it ran; the bundle itself is prebuilt below.
         build = @{ command = "Set-Content -Path built-here.txt -Value (Get-Location).Path" }
       }
+      if ($Repo) { $themeInput["repo"] = $Repo; if ($Ref) { $themeInput["ref"] = $Ref } } else { $themeInput["workspacePath"] = $Workspace }
       if ($SourceSubdirectory) { $themeInput["sourceSubdirectory"] = $SourceSubdirectory }
       $manifest["themeInputs"] = @($themeInput)
 
@@ -117,6 +119,38 @@ Describe "Theme input sourceSubdirectory" {
     $rebuilt = Invoke-GpThemeProvisioning -Context $moved
     $rebuilt.Reused | Should -BeFalse
     Test-Path (Join-Path $workspace "Themes/Other/built-here.txt") | Should -BeTrue
+  }
+
+  It "clones a multi-theme repo, checks out the pinned ref, and builds in its subdirectory (no network)" {
+    if ($IsWindows) {
+      Set-ItResult -Skipped -Because "the fixture theme input is Linux-only"
+      return
+    }
+    # A local repo stands in for funthemes: commit A has Themes/SubTheme;
+    # commit B moves it, so only the pinned ref has the subdirectory.
+    $origin = New-GpMultiThemeWorkspace -TempRoot $script:tempRoot
+    $git = @("-C", $origin, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid")
+    & git -C $origin init -q
+    & git @git add -A
+    & git @git commit -q -m "A: Themes/SubTheme"
+    $pinned = (& git -C $origin rev-parse HEAD).Trim()
+    & git @git mv Themes/SubTheme Themes/Moved
+    & git @git commit -q -m "B: moved"
+
+    $context = New-GpSubdirectoryContext -TempRoot $script:tempRoot -Repo $origin -Ref $pinned -SourceSubdirectory "Themes/SubTheme"
+    $result = Invoke-GpThemeProvisioning -Context $context
+    @($result.Themes).Count | Should -Be 1
+    $log = Get-Content -Raw -LiteralPath $result.LogPath
+    $log | Should -Match "SUBDIR\s+Themes/SubTheme"
+    $log | Should -Match ("COMMIT\s+" + $pinned)
+    $report = Get-GpJsonFile -Path $result.ReportPath
+    $report["themes"][0]["source"]["sourceSubdirectory"] | Should -Be "Themes/SubTheme"
+    $report["themes"][0]["source"]["resolvedCommit"] | Should -Be $pinned
+    Test-Path -LiteralPath $result.Themes[0].StagedPath -PathType Container | Should -BeTrue
+
+    # Without the pin, the tip has no Themes/SubTheme: a clear error, not a root build.
+    $tip = New-GpSubdirectoryContext -TempRoot (Join-Path $script:tempRoot "tip") -Repo $origin -SourceSubdirectory "Themes/SubTheme"
+    { Invoke-GpThemeProvisioning -Context $tip } | Should -Throw "*sourceSubdirectory 'Themes/SubTheme' was not found in the theme's source*"
   }
 
   It "fails a required theme input whose subdirectory isn't in the source" {
