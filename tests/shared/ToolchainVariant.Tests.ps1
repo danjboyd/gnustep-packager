@@ -187,7 +187,7 @@ Describe "Toolchain variant" {
     $workflow | Should -Match 'GP_TOOLCHAIN_VARIANT: \$\{\{ inputs\.toolchain-variant \}\}'
     $workflow | Should -Match '-ProtectedPaths \$protectedPaths'
     $validate = Get-Content -Raw -LiteralPath (Join-Path $script:repoRoot ".github/workflows/validate-repo.yml")
-    $validate | Should -Match '(?ms)linux-patched-variant-reusable-workflow:.*?backend: appimage.*?toolchain-variant: patched.*?/v0\.1\.11/release-manifest\.json'
+    $validate | Should -Match '(?ms)linux-patched-variant-reusable-workflow:.*?backend: appimage.*?toolchain-variant: patched.*?/v0\.1\.14/release-manifest\.json'
     $smoke = Get-Content -Raw -LiteralPath (Join-Path $script:repoRoot "scripts/ci/gnustep-cli-new-bootstrap-smoke.sh")
     $smoke | Should -Match 'variant_args="--variant patched"'
   }
