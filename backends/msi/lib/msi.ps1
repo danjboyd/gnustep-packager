@@ -2662,6 +2662,23 @@ function Invoke-GpMsiSmokeLaunch {
   }
 }
 
+# Read-only: the HKCU key gnustep-base's registry store keeps a domain's
+# GSTheme under, as a forward-slash path, or $null. Off Windows there is no
+# registry, so it's always $null.
+function Find-GpMsiRegistryDefaultsSeed {
+  param([AllowNull()][string]$Domain, [Parameter(Mandatory = $true)][string]$Theme)
+
+  if ([string]::IsNullOrWhiteSpace($Domain) -or -not (Test-Path -LiteralPath "HKCU:\" -ErrorAction SilentlyContinue)) { return $null }
+  $key = "HKCU:\Software\GNUstep\Defaults\" + $Domain
+  try {
+    $value = [string](Get-ItemProperty -LiteralPath $key -Name "GSTheme" -ErrorAction Stop).GSTheme
+  } catch {
+    return $null
+  }
+  if ($value -match [regex]::Escape($Theme)) { return ("HKCU/Software/GNUstep/Defaults/" + $Domain) }
+  return $null
+}
+
 # After the smoke launch: did the launcher's GSTheme seed land in the store
 # the installed theme report names? Only on a hosted runner, because the smoke
 # launch writes to the real user's defaults (and HKCU), which a local run
@@ -2699,16 +2716,18 @@ function Test-GpMsiDefaultsStoreSeed {
       if ($path -and (Test-GpDefaultsPlistHasTheme -Path $path -Theme $theme)) { $found = $path }
     }
     "registry" {
-      $key = "HKCU:\Software\GNUstep\Defaults\" + $domain
-      try {
-        if ([string](Get-ItemProperty -LiteralPath $key -Name "GSTheme" -ErrorAction Stop).GSTheme -match [regex]::Escape($theme)) { $found = "HKCU/Software/GNUstep/Defaults/" + $domain }
-      } catch {
-      }
+      $found = Find-GpMsiRegistryDefaultsSeed -Domain $domain -Theme $theme
     }
     default {
-      # unknown: look in the usual places, but a hit doesn't make it verified.
+      # unknown: look in the usual places (files, then the registry), but a
+      # hit doesn't make it verified; it tells gnustep-themes where it went.
       $guess = Join-Path $homeDirectory ("GNUstep/Defaults/" + $domain + ".plist")
-      if (Test-GpDefaultsPlistHasTheme -Path $guess -Theme $theme) { $found = $guess }
+      if (Test-GpDefaultsPlistHasTheme -Path $guess -Theme $theme) {
+        $found = $guess
+      } else {
+        $registryPath = Find-GpMsiRegistryDefaultsSeed -Domain $domain -Theme $theme
+        if ($registryPath) { $found = $registryPath }
+      }
     }
   }
 

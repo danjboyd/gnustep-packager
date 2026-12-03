@@ -147,7 +147,7 @@ answered the four questions:
    - It writes the record into the MSI's `metadata.json`.
    - `verified` is `true` only for a `files` or `registry` store where the
      seed was found. An `unknown` store is never verified, even when the seed
-     turns up in the usual place.
+     turns up in the usual place (`~/GNUstep/Defaults`, then the registry).
    - A seed missing from a named store is a warning (`::warning::` on CI),
      not a failure, with `verified: false`. Making it a gate is a separate
      decision.
