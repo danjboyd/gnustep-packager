@@ -131,9 +131,88 @@ Describe "MSI theme metadata" {
     }
   }
 
+  Context "the defaults store check (validation)" {
+    BeforeEach {
+      $script:savedGha = $env:GITHUB_ACTIONS
+      $script:savedHomeDrive = $env:HOMEDRIVE
+      $script:savedHomePath = $env:HOMEPATH
+      $script:savedProfile = $env:USERPROFILE
+      # A private stand-in home: nothing here touches the real user's defaults.
+      $script:fakeHome = Join-Path $script:root "home"
+      New-Item -ItemType Directory -Force -Path $script:fakeHome | Out-Null
+      $env:HOMEDRIVE = $null; $env:HOMEPATH = $null; $env:USERPROFILE = $script:fakeHome
+
+      $script:artifact = Join-Path $script:root "Foo-1.0.0.msi"
+      New-GpTestFile -Path $script:artifact -Text "not really an MSI"
+      $script:metadataPath = Join-Path $script:root "Foo-1.0.0.metadata.json"
+      New-GpTestFile -Path $script:metadataPath -Text '{ "package": { "id": "org.example.Foo" } }'
+      $script:config = [pscustomobject]@{ MetadataRootRelative = "metadata"; ArtifactPlan = [pscustomobject]@{ ArtifactPath = $script:artifact } }
+
+      function script:Set-GpTestReport($Store) {
+        $report = [ordered]@{
+          formatVersion = 2
+          defaults = [ordered]@{ seedDomain = "org.example.Foo"; seeds = @([ordered]@{ key = "GSTheme"; value = "WinUITheme" }); store = $Store }
+        }
+        New-GpTestFile -Path (Join-Path $script:install "metadata/gnustep-packager-theme-report.json") -Text ($report | ConvertTo-Json -Depth 6)
+      }
+    }
+    AfterEach {
+      $env:GITHUB_ACTIONS = $script:savedGha
+      $env:HOMEDRIVE = $script:savedHomeDrive; $env:HOMEPATH = $script:savedHomePath; $env:USERPROFILE = $script:savedProfile
+    }
+
+    It "is skipped off a hosted runner and leaves metadata.json alone" {
+      $env:GITHUB_ACTIONS = $null
+      Set-GpTestReport ([ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = "GNUstep/Defaults"; relative = $true })
+      Test-GpMsiDefaultsStoreSeed -Config $script:config -InstallPath $script:install | Should -BeNullOrEmpty
+      (Get-Content -Raw $script:metadataPath | ConvertFrom-Json -AsHashtable).Contains("themeDefaultsStore") | Should -BeFalse
+    }
+
+    It "records a seed found in a relative files store, tied to the artifact's sha256" {
+      $env:GITHUB_ACTIONS = "true"
+      Set-GpTestReport ([ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = "GNUstep/Defaults"; relative = $true })
+      New-GpTestFile -Path (Join-Path $script:fakeHome "GNUstep/Defaults/org.example.Foo.plist") -Text "{ GSTheme = WinUITheme; }"
+      $record = Test-GpMsiDefaultsStoreSeed -Config $script:config -InstallPath $script:install
+      $record["verified"] | Should -BeTrue
+      $record["configuredPath"] | Should -Be "GNUstep/Defaults"
+      $record["foundPath"] | Should -Match "GNUstep/Defaults/org\.example\.Foo\.plist$"
+      $record["sha256"] | Should -Be (Get-FileHash -Algorithm SHA256 -LiteralPath $script:artifact).Hash.ToLowerInvariant()
+      $written = Get-Content -Raw $script:metadataPath | ConvertFrom-Json -AsHashtable
+      $written["package"]["id"] | Should -Be "org.example.Foo"
+      $written["themeDefaultsStore"]["verified"] | Should -BeTrue
+      @($written["themeDefaultsStore"].Keys) | Should -Be @("kind", "configuredPath", "foundPath", "verified", "checkedBy", "sha256")
+    }
+
+    It "records verified=false and warns, without failing, when the seed isn't in the named store" {
+      $env:GITHUB_ACTIONS = "true"
+      Set-GpTestReport ([ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = "GNUstep/Defaults"; relative = $true })
+      New-GpTestFile -Path (Join-Path $script:fakeHome "GNUstep/Defaults/org.example.Foo.plist") -Text "{ GSTheme = Other; }"
+      $record = Test-GpMsiDefaultsStoreSeed -Config $script:config -InstallPath $script:install 6>$null
+      $record["verified"] | Should -BeFalse
+      $record["foundPath"] | Should -BeNullOrEmpty
+    }
+
+    It "never calls an unknown store verified, even when the seed is where GNUstep usually puts it" {
+      $env:GITHUB_ACTIONS = "true"
+      Set-GpTestReport ([ordered]@{ kind = "unknown"; source = "build-default"; userDefaultsDir = $null; relative = $null })
+      New-GpTestFile -Path (Join-Path $script:fakeHome "GNUstep/Defaults/org.example.Foo.plist") -Text "{ GSTheme = WinUITheme; }"
+      $record = Test-GpMsiDefaultsStoreSeed -Config $script:config -InstallPath $script:install
+      $record["verified"] | Should -BeFalse
+      $record["foundPath"] | Should -Not -BeNullOrEmpty
+    }
+
+    It "has nothing to check without a GSTheme seed" {
+      $env:GITHUB_ACTIONS = "true"
+      $report = [ordered]@{ formatVersion = 2; defaults = [ordered]@{ seedDomain = "org.example.Foo"; seeds = @(); store = [ordered]@{ kind = "files"; userDefaultsDir = "GNUstep/Defaults"; relative = $true } } }
+      New-GpTestFile -Path (Join-Path $script:install "metadata/gnustep-packager-theme-report.json") -Text ($report | ConvertTo-Json -Depth 6)
+      Test-GpMsiDefaultsStoreSeed -Config $script:config -InstallPath $script:install | Should -BeNullOrEmpty
+    }
+  }
+
   It "wires the report into the MSI install tree before WiX" {
     $msi = Get-Content -Raw -LiteralPath (Join-Path $script:repoRoot "backends/msi/lib/msi.ps1")
     $msi | Should -Match '\$themeReportPath = Write-GpMsiThemeReport -Context \$Context -InstallRoot \$WorkPaths\.InstallRoot'
     $msi | Should -Match 'ThemeReportPath = \$themeReportPath'
+    $msi | Should -Match 'Test-GpMsiDefaultsStoreSeed -Config \$config -InstallPath \$installPath'
   }
 }

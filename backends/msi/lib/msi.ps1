@@ -2662,6 +2662,73 @@ function Invoke-GpMsiSmokeLaunch {
   }
 }
 
+# After the smoke launch: did the launcher's GSTheme seed land in the store
+# the installed theme report names? Only on a hosted runner, because the smoke
+# launch writes to the real user's defaults (and HKCU), which a local run
+# must not be asked to prove (#8624). Records the result in the MSI's
+# metadata.json; returns the record, or $null when there's nothing to check.
+function Test-GpMsiDefaultsStoreSeed {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Config,
+    [Parameter(Mandatory = $true)][string]$InstallPath,
+    [string]$LogPath
+  )
+
+  $reportPath = Join-Path (Resolve-GpPathRelativeToBase -BasePath $InstallPath -Path $Config.MetadataRootRelative) "gnustep-packager-theme-report.json"
+  if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { return $null }
+  $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable
+  if ([int]$report["formatVersion"] -lt 2 -or -not $report.Contains("defaults")) { return $null }
+  $defaults = $report["defaults"]
+  $seed = @($defaults["seeds"] | Where-Object { $_ -and $_["key"] -eq "GSTheme" }) | Select-Object -First 1
+  if ($null -eq $seed -or -not $defaults.Contains("store")) { return $null }
+  $store = $defaults["store"]
+
+  if ($env:GITHUB_ACTIONS -ne "true") {
+    Write-GpMsiLogLine -LogPath $LogPath -Message "Defaults store check skipped: it runs only on a hosted runner (it reads what the smoke launch wrote to the real user's defaults)."
+    return $null
+  }
+
+  $domain = [string]$defaults["seedDomain"]
+  $theme = [string]$seed["value"]
+  $found = $null
+  # gnustep-base on Windows takes the home from HOMEDRIVE+HOMEPATH, else USERPROFILE.
+  $homeDirectory = if ($env:HOMEDRIVE -and $env:HOMEPATH) { $env:HOMEDRIVE + $env:HOMEPATH } else { $env:USERPROFILE }
+  switch ([string]$store["kind"]) {
+    "files" {
+      $path = Get-GpDefaultsStoreSeedPath -Store $store -Domain $domain -HomeDirectory $homeDirectory
+      if ($path -and (Test-GpDefaultsPlistHasTheme -Path $path -Theme $theme)) { $found = $path }
+    }
+    "registry" {
+      $key = "HKCU:\Software\GNUstep\Defaults\" + $domain
+      try {
+        if ([string](Get-ItemProperty -LiteralPath $key -Name "GSTheme" -ErrorAction Stop).GSTheme -match [regex]::Escape($theme)) { $found = "HKCU/Software/GNUstep/Defaults/" + $domain }
+      } catch {
+      }
+    }
+    default {
+      # unknown: look in the usual places, but a hit doesn't make it verified.
+      $guess = Join-Path $homeDirectory ("GNUstep/Defaults/" + $domain + ".plist")
+      if (Test-GpDefaultsPlistHasTheme -Path $guess -Theme $theme) { $found = $guess }
+    }
+  }
+
+  $verified = ($null -ne $found -and [string]$store["kind"] -ne "unknown")
+  $record = New-GpThemeDefaultsStoreRecord -Store $store -FoundPath $found -Verified $verified -CheckedBy "msi validation (hosted runner)" -ArtifactPath $Config.ArtifactPlan.ArtifactPath
+  $metadataPath = (Get-GpMsiSidecarPaths -Config $Config).MetadataPath
+  if (Test-Path -LiteralPath $metadataPath -PathType Leaf) {
+    Set-GpJsonDocumentKey -Path $metadataPath -Key "themeDefaultsStore" -Value $record
+  }
+  Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store check: kind {0}, seed GSTheme={1} for {2}: {3}" -f $record["kind"], $theme, $domain, $(if ($found) { "found at " + $record["foundPath"] } else { "not found" }))
+  if ([string]$store["kind"] -ne "unknown" -and $null -eq $found) {
+    # A warning, not a failure: the record says verified=false, and turning
+    # this into a gate is a separate decision.
+    $warning = ("WARNING: the launcher's GSTheme seed didn't land in the {0} store the theme report names ({1}). See docs/msi-theme-metadata.md." -f $store["kind"], $(if ($store["userDefaultsDir"]) { $store["userDefaultsDir"] } else { "registry" }))
+    Write-GpMsiLogLine -LogPath $LogPath -Message $warning
+    if ($env:GITHUB_ACTIONS -eq "true") { Write-Host ("::warning::" + $warning.Substring(9)) }
+  }
+  return $record
+}
+
 function Invoke-GpMsiValidation {
   param(
     [Parameter(Mandatory = $true)]
@@ -2792,6 +2859,7 @@ function Invoke-GpMsiValidation {
       -TimeoutSeconds $validationPlan.TimeoutSeconds `
       -StayAliveSeconds $validationPlan.StayAliveSeconds `
       -LogPath $LogPath
+    Test-GpMsiDefaultsStoreSeed -Config $config -InstallPath $installPath -LogPath $LogPath | Out-Null
   }
 
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Uninstalling MSI: {0}" -f $artifactPath)

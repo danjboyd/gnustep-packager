@@ -15,6 +15,12 @@
   `unknown` (`source: "build-default"`). It says what the build configured;
   whether a seed lands there belongs to validation, beside the artifact. The
   AppImage sidecar stays at schema 1 and carries the field.
+- MSI validation, on a hosted runner: after the smoke launch, it checks
+  that the launcher's GSTheme seed landed in the store the theme report
+  names. It records the result as `themeDefaultsStore` in the MSI's
+  `metadata.json`: `kind`, `configuredPath`, `foundPath`, `verified`,
+  `checkedBy`, and the artifact's `sha256`. A miss is a warning, not a
+  failure. Off a hosted runner the check is skipped.
 - Reusable workflow (MSI): a `toolchain-variant` input, `stock` (the default)
   or `patched`. `patched` sets up gnustep-cli-new's Windows patch layer
   (v0.1.9 or later: 18 carried GNUstep fixes in four rebuilt files) with the

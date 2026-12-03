@@ -136,7 +136,23 @@ answered the four questions:
    It must also resolve the effective defaults directory first, and refuse
    to run unless that is inside the temp root. A `registry` store is checked
    only on a hosted runner, because nothing redirects HKCU (Dan's #8624).
-   The check itself isn't built yet.
+   **Built for the MSI** (`Test-GpMsiDefaultsStoreSeed`, after the smoke
+   launch in validation):
+   - It runs only when `GITHUB_ACTIONS` is `true`. Off a hosted runner it
+     logs that it was skipped and writes nothing.
+   - It reads the installed report's `defaults.store`, `seedDomain` and
+     GSTheme seed. It then looks for the seed where gnustep-base puts it: the
+     home is `HOMEDRIVE`+`HOMEPATH`, else `USERPROFILE`, and the registry
+     store is `HKCU\Software\GNUstep\Defaults\<domain>`. It only reads.
+   - It writes the record into the MSI's `metadata.json`.
+   - `verified` is `true` only for a `files` or `registry` store where the
+     seed was found. An `unknown` store is never verified, even when the seed
+     turns up in the usual place.
+   - A seed missing from a named store is a warning (`::warning::` on CI),
+     not a failure, with `verified: false`. Making it a gate is a separate
+     decision.
+
+   The AppImage check isn't built yet.
 4. **Paths:** forward slashes, relative to `INSTALLDIR`: no drive letter,
    leading slash, `..` or backslash. The binding's `fileName` stays a plain
    file name.

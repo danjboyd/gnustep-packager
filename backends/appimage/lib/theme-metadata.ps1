@@ -608,6 +608,72 @@ function Get-GpDefaultsStoreDescriptor {
   return [ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = $value; relative = (-not $absolute) }
 }
 
+# Where a GSTheme seed for Domain would land in a files store, given the home
+# directory gnustep-base resolves. Returns $null for a store the payload can't
+# name (registry, unknown) or without a domain.
+function Get-GpDefaultsStoreSeedPath {
+  param(
+    [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Store,
+    [AllowNull()][string]$Domain,
+    [AllowNull()][string]$HomeDirectory
+  )
+
+  if ([string]$Store["kind"] -ne "files" -or [string]::IsNullOrWhiteSpace($Domain)) { return $null }
+  $dir = [string]$Store["userDefaultsDir"]
+  if ([bool]$Store["relative"]) {
+    if ([string]::IsNullOrWhiteSpace($HomeDirectory)) { return $null }
+    $dir = Join-Path $HomeDirectory $dir
+  }
+  return (Join-Path $dir ($Domain + ".plist"))
+}
+
+# Whether a defaults plist holds GSTheme = Theme, in either plist format.
+function Test-GpDefaultsPlistHasTheme {
+  param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Theme)
+
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+  try {
+    $value = ConvertFrom-GpPlistText -Text (Get-Content -Raw -LiteralPath $Path)
+  } catch {
+    return $false
+  }
+  return ($value -is [System.Collections.IDictionary] -and $value.Contains("GSTheme") -and [string]$value["GSTheme"] -ceq $Theme)
+}
+
+# The validation record that goes beside the artifact, in
+# <artifact-base>.metadata.json (docs/msi-theme-metadata.md, Decision 3).
+function New-GpThemeDefaultsStoreRecord {
+  param(
+    [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Store,
+    [AllowNull()][string]$FoundPath,
+    [bool]$Verified,
+    [Parameter(Mandatory = $true)][string]$CheckedBy,
+    [Parameter(Mandatory = $true)][string]$ArtifactPath
+  )
+
+  return [ordered]@{
+    kind = [string]$Store["kind"]
+    configuredPath = $(if ($Store.Contains("userDefaultsDir")) { $Store["userDefaultsDir"] } else { $null })
+    foundPath = $(if ([string]::IsNullOrWhiteSpace($FoundPath)) { $null } else { ($FoundPath -replace "\\", "/") })
+    verified = $Verified
+    checkedBy = $CheckedBy
+    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $ArtifactPath).Hash.ToLowerInvariant()
+  }
+}
+
+# Adds or replaces one top-level key in an existing JSON document.
+function Set-GpJsonDocumentKey {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [Parameter(Mandatory = $true)][string]$Key,
+    $Value
+  )
+
+  $document = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable
+  $document[$Key] = $Value
+  Write-GpJsonDocument -Document $document -Path $Path
+}
+
 function Get-GpThemeSearchDescriptor {
   param($GnustepConfig)
   $enabled = ($null -ne $GnustepConfig -and [bool]$GnustepConfig.Enabled)
