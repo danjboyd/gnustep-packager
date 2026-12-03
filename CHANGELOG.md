@@ -12,8 +12,9 @@
 - Theme reports (AppImage and MSI): `defaults.store` names where the runtime
   keeps user defaults, read from its GNUstep.conf. It's `files` (with
   `userDefaultsDir` verbatim and `relative`), `registry` (`:REGISTRY:`), or
-  `unknown` (`source: "build-default"`), with `verified: false` until a test
-  checks it. The AppImage sidecar stays at schema 1 and carries the field.
+  `unknown` (`source: "build-default"`). It says what the build configured;
+  whether a seed lands there belongs to validation, beside the artifact. The
+  AppImage sidecar stays at schema 1 and carries the field.
 - Reusable workflow (MSI): a `toolchain-variant` input, `stock` (the default)
   or `patched`. `patched` sets up gnustep-cli-new's Windows patch layer
   (v0.1.9 or later: 18 carried GNUstep fixes in four rebuilt files) with the

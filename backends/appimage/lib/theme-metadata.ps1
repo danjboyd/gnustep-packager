@@ -578,8 +578,9 @@ function Get-GpThemeDefaultsDescriptor {
 #   - unset, or no GNUstep.conf the payload can show -> kind "unknown",
 #     source "build-default": gnustep-base's compiled-in default applies, and
 #     the payload can't tell what that is.
-# verified is $true only when a packaging test saw a write land in the store.
-# Nothing does that yet, so it is always $false.
+# The report says only what the build configured. Whether a seed really lands
+# there is a fact about one built artifact; validation records it beside the
+# artifact (docs/msi-theme-metadata.md, Decision 3).
 function Get-GpDefaultsStoreDescriptor {
   param([AllowNull()][string]$GnustepConfText)
 
@@ -598,13 +599,13 @@ function Get-GpDefaultsStoreDescriptor {
   }
 
   if ([string]::IsNullOrEmpty($value)) {
-    return [ordered]@{ kind = "unknown"; source = "build-default"; userDefaultsDir = $null; relative = $null; verified = $false }
+    return [ordered]@{ kind = "unknown"; source = "build-default"; userDefaultsDir = $null; relative = $null }
   }
   if ($value -eq ":REGISTRY:") {
-    return [ordered]@{ kind = "registry"; source = "GNUstep.conf"; userDefaultsDir = $null; relative = $null; verified = $false }
+    return [ordered]@{ kind = "registry"; source = "GNUstep.conf"; userDefaultsDir = $null; relative = $null }
   }
   $absolute = $value.StartsWith("/") -or $value.StartsWith("\") -or ($value -match '^[A-Za-z]:')
-  return [ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = $value; relative = (-not $absolute); verified = $false }
+  return [ordered]@{ kind = "files"; source = "GNUstep.conf"; userDefaultsDir = $value; relative = (-not $absolute) }
 }
 
 function Get-GpThemeSearchDescriptor {

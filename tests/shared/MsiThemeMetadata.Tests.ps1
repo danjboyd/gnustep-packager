@@ -42,7 +42,7 @@ Describe "MSI theme metadata" {
       $store["source"] | Should -Be "GNUstep.conf"
       $store["userDefaultsDir"] | Should -Be "GNUstep/Defaults"
       $store["relative"] | Should -BeTrue
-      $store["verified"] | Should -BeFalse
+      $store.Contains("verified") | Should -BeFalse
 
       $absolute = Get-GpDefaultsStoreDescriptor -GnustepConfText "GNUSTEP_USER_DEFAULTS_DIR=`"C:/ProgramData/Defaults`"`r`n"
       $absolute["userDefaultsDir"] | Should -Be "C:/ProgramData/Defaults"
@@ -59,7 +59,6 @@ Describe "MSI theme metadata" {
         $unknown = Get-GpDefaultsStoreDescriptor -GnustepConfText $text
         $unknown["kind"] | Should -Be "unknown"
         $unknown["source"] | Should -Be "build-default"
-        $unknown["verified"] | Should -BeFalse
       }
     }
 
@@ -128,7 +127,7 @@ Describe "MSI theme metadata" {
         -EntryRelativePath "app/Foo.app/Foo" -GnustepConfText "GNUSTEP_USER_DEFAULTS_DIR=GNUstep/Defaults"
       $report["themes"][0]["installation"]["bundledPath"] | Should -Be "usr/GNUstep/System/Library/Themes/Adwaita.theme"
       $report["themes"][0]["backend"] | Should -Be "appimage"
-      @($report["defaults"]["store"].Keys) | Should -Be @("kind", "source", "userDefaultsDir", "relative", "verified")
+      @($report["defaults"]["store"].Keys) | Should -Be @("kind", "source", "userDefaultsDir", "relative")
     }
   }
 

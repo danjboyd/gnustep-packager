@@ -50,7 +50,7 @@ input that should be there.
     "seeds": [ { "key": "GSTheme", "value": "Adwaita", "policy": "each-launch-if-absent", "rank": 1 } ],
     "env": [ { "key": "GSTheme", "value": "Adwaita", "policy": "ifUnset", "rank": null, "effect": "not read by gnustep-base/gui; informational only" } ],
     "globalDefaultsTheme": { "value": "Adwaita", "desktops": ["GNOME"], "rank": 2 },
-    "store": { "kind": "files", "source": "GNUstep.conf", "userDefaultsDir": "GNUstep/Defaults", "relative": true, "verified": false }
+    "store": { "kind": "files", "source": "GNUstep.conf", "userDefaultsDir": "GNUstep/Defaults", "relative": true }
   },
   "search": { "gnustepConfig": true, "userLibrary": "~/GNUstep/Library", "order": ["user", "payload"] },
   "themes": [
@@ -173,8 +173,9 @@ input that should be there.
   - `kind: "unknown"` with `source: "build-default"` means the conf doesn't
     set it, or the packager wrote no conf, so gnustep-base's compiled-in
     default applies.
-  - `verified` is `true` only when a packaging test saw a write land there.
-    No test does yet, so it's `false`.
+  - The report says only what the build configured. Whether the seed really
+    lands there is a fact about one built artifact, so it isn't in the report
+    (`docs/msi-theme-metadata.md`, Decision 3).
 
   The field has the same shape in the MSI report
   (`docs/msi-theme-metadata.md`). The schema-1 sidecar carries it too: shipped

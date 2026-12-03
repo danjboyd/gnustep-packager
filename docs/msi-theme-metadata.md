@@ -103,14 +103,40 @@ answered the four questions:
        "kind": "files",            // "files", "registry", or "unknown"
        "source": "GNUstep.conf",   // or "build-default"
        "userDefaultsDir": "GNUstep/Defaults",  // files only: verbatim from GNUstep.conf
-       "relative": true,           // files only: false when userDefaultsDir is absolute; a relative value is under the user's home
-       "verified": false           // true only if a packaging test saw a write land there
+       "relative": true            // files only: false when userDefaultsDir is absolute; a relative value is under the user's home
      }
    }
    ```
 
    The editor refuses to edit a registry store, so this field lets it say
    "can't edit" for the right reason.
+
+   **No `verified` in the report** (gnustep-themes, 2026-12-03). The report
+   is written into the payload before WiX or appimagetool runs, so it can
+   say only what the build configured. A field that's always `false` tells a
+   reader nothing, and it would contradict a check that passed. Whether a
+   seed really lands in the store is a fact about one built artifact, so
+   validation records it in `<artifact-base>.metadata.json` beside the
+   artifact, never inside it:
+
+   ```jsonc
+   "themeDefaultsStore": {
+     "kind": "files",
+     "configuredPath": "GNUstep/Defaults",   // the report's userDefaultsDir
+     "foundPath": "<private home>/GNUstep/Defaults/<domain>.plist",
+     "verified": true,
+     "checkedBy": "msi validation (hosted runner)",
+     "sha256": "<the artifact's sha256>"
+   }
+   ```
+
+   The check runs only on a hosted runner, or under a private home it has
+   proved is private. On Linux, that means `GNUSTEP_CONFIG_FILE` pointing at
+   a scratch conf with mode 644; gnustep-base ignores a group-writable conf.
+   It must also resolve the effective defaults directory first, and refuse
+   to run unless that is inside the temp root. A `registry` store is checked
+   only on a hosted runner, because nothing redirects HKCU (Dan's #8624).
+   The check itself isn't built yet.
 4. **Paths:** forward slashes, relative to `INSTALLDIR`: no drive letter,
    leading slash, `..` or backslash. The binding's `fileName` stays a plain
    file name.
@@ -126,9 +152,8 @@ answered the four questions:
   whether it's absolute. When the conf doesn't set it, the store is whatever
   gnustep-base was built with, which the payload can't show: `kind: "unknown"`,
   `source: "build-default"`. A wrong `files` would send the editor to a store
-  that isn't there. `verified` becomes `true`
-  only where the MSI smoke checks that the launcher's seed landed in that
-  store. Until such a check exists, it stays `false`.
+  that isn't there. Whether the seed lands there is recorded beside the
+  artifact by validation, not in the report (Decision 3).
 - **The AppImage report** gets the same `defaults.store` field, with the same
   name and shape, worked out from its GNUstep.conf the same way. Its sidecar
   can carry it too, still at schema 1: shipped readers ignore unknown keys.
