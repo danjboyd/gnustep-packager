@@ -2662,21 +2662,41 @@ function Invoke-GpMsiSmokeLaunch {
   }
 }
 
-# Read-only: the HKCU key gnustep-base's registry store keeps a domain's
-# GSTheme under, as a forward-slash path, or $null. Off Windows there is no
-# registry, so it's always $null.
+# Read-only. gnustep-base's registry store keeps each domain under a key
+# below HKCU\Software\GNUstep, with base64-encoded value names (run 4 of
+# TrellisPreview showed "R0ROQ1NlcnZlcg==" for GDNCServer). Returns the key as
+# a forward-slash path when a value named GSTheme (plain or base64) holds
+# Theme, else $null. Off Windows there is no registry, so it's always $null.
 function Find-GpMsiRegistryDefaultsSeed {
   param([AllowNull()][string]$Domain, [Parameter(Mandatory = $true)][string]$Theme)
 
-  if ([string]::IsNullOrWhiteSpace($Domain) -or -not (Test-Path -LiteralPath "HKCU:\" -ErrorAction SilentlyContinue)) { return $null }
-  $key = "HKCU:\Software\GNUstep\Defaults\" + $Domain
-  try {
-    $value = [string](Get-ItemProperty -LiteralPath $key -Name "GSTheme" -ErrorAction Stop).GSTheme
-  } catch {
-    return $null
+  if ([string]::IsNullOrWhiteSpace($Domain) -or -not (Test-Path -LiteralPath "HKCU:\Software\GNUstep" -ErrorAction SilentlyContinue)) { return $null }
+  $encodedName = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("GSTheme"))
+  $keys = @(Get-ChildItem -LiteralPath "HKCU:\Software\GNUstep" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -eq $Domain })
+  foreach ($key in $keys) {
+    foreach ($name in @($key.GetValueNames())) {
+      if ($name -ne "GSTheme" -and $name -ne $encodedName) { continue }
+      $raw = $key.GetValue($name)
+      $text = if ($raw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($raw) } else { [string]$raw }
+      if ($text -match [regex]::Escape($Theme)) {
+        return (($key.Name -replace '^HKEY_CURRENT_USER', 'HKCU') -replace '\\', '/')
+      }
+    }
   }
-  if ($value -match [regex]::Escape($Theme)) { return ("HKCU/Software/GNUstep/Defaults/" + $Domain) }
   return $null
+}
+
+# Log-only: every key under HKCU\Software\GNUstep with its value names
+# decoded, so a reader can see where a runtime put its defaults.
+function Get-GpMsiRegistryDefaultsHint {
+  if (-not (Test-Path -LiteralPath "HKCU:\Software\GNUstep" -ErrorAction SilentlyContinue)) { return "no HKCU/Software/GNUstep" }
+  $parts = foreach ($key in @(Get-Item -LiteralPath "HKCU:\Software\GNUstep") + @(Get-ChildItem -LiteralPath "HKCU:\Software\GNUstep" -Recurse -ErrorAction SilentlyContinue)) {
+    $names = foreach ($name in @($key.GetValueNames())) {
+      try { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($name)) } catch { $name }
+    }
+    "{0} [{1}]" -f ($key.Name -replace '^HKEY_CURRENT_USER', 'HKCU'), ([string]::Join(",", @($names)))
+  }
+  return [string]::Join("; ", @($parts | Select-Object -First 20))
 }
 
 # After the smoke launch: did the launcher's GSTheme seed land in the store
@@ -2733,6 +2753,7 @@ function Test-GpMsiDefaultsStoreSeed {
         # can see where this runtime's compiled-in default put it.
         $hints = @(Get-ChildItem -LiteralPath $homeDirectory -Recurse -File -Filter ($domain + ".plist") -ErrorAction SilentlyContinue | Select-Object -First 5 -ExpandProperty FullName)
         Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store hint: {0}" -f $(if ($hints.Count) { [string]::Join("; ", $hints) } else { "no $domain.plist under $homeDirectory; HOME=$($env:HOME)" }))
+        Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store registry hint: {0}" -f (Get-GpMsiRegistryDefaultsHint))
       }
     }
   }
