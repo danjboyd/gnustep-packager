@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.16
+
+### Upgrading
+Change `@v0.1.15` to `@v0.1.16` in your `uses:` lines. Nothing else changes:
+the default toolchain stays gnustep-cli-new v0.1.8, stock.
+
 ### Fixed
 - MSI smoke launch: reading the launcher's stderr could throw "being used by
   another process" when the app it started still held the file open, failing
