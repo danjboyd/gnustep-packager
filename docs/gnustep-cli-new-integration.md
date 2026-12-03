@@ -124,9 +124,9 @@ gnustep-cli-new v0.1.10 and later also publish a layer for each Linux target.
 It replaces four files under the toolchain root: the back bundle
 (`Local/Library/Bundles/libgnustep-back-032.bundle/libgnustep-back-032`) and
 `Local/Library/Libraries/libgnustep-gui.so`, `.so.0.32` and `.so.0.32.0`. The
-three gui names are **three real copies**, not a file and two links. v0.1.11's
-layer carries 17 patches, among them the Command-key key bindings, live theme
-switching, and the X11 shadow and rounded-corner series.
+three gui names are **three real copies**, not a file and two links. v0.1.14's
+layer carries 20 patches, among them the Command-key key bindings, live theme
+switching, and the X11 window-type, shadow and rounded-corner series.
 
 ```yaml
 jobs:
@@ -136,10 +136,10 @@ jobs:
       manifest-path: package.manifest.json
       backend: appimage
       toolchain-variant: patched
-      gnustep-cli-manifest-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.11/release-manifest.json
-      gnustep-cli-bootstrap-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.11/gnustep-bootstrap.sh
-      gnustep-cli-bootstrap-sha256: bbfe4e9451aaf5f1590ab843cd7856c83f3b44ca78414da570760deebb416b81
-      gnustep-cli-bootstrap-ps1-sha256: 9fe0a9fe2742f36cc3efd5c8e7a73528e4f325df78b1d54749a8336fdc5bf700
+      gnustep-cli-manifest-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/release-manifest.json
+      gnustep-cli-bootstrap-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/gnustep-bootstrap.sh
+      gnustep-cli-bootstrap-sha256: b6731481db237651045c844af409fd06711bbd96ecfc9ce569f09cffead22b94
+      gnustep-cli-bootstrap-ps1-sha256: 7a36112085576072007e6d0f2c5b8a96926b00d8683826d5cc76ed24fd0aff75
 ```
 
 - **Setup and check.** The bootstrap gets `--variant patched`, and a "Check

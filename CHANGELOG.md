@@ -11,7 +11,7 @@
   AppImage validation fails if the AppDir holds a stock copy of a carried
   file, judged by the layer's `stock_sha256`. `patched` with an AppImage and
   a manifest older than v0.1.10, or with a DMG, fails before setup. A new
-  repo-validation job builds the Linux sample on the patched v0.1.11
+  repo-validation job builds the Linux sample on the patched v0.1.14
   toolchain.
 - Reusable workflow (MSI): a `toolchain-variant` input, `stock` (the default)
   or `patched`. `patched` sets up gnustep-cli-new's Windows patch layer
