@@ -17,6 +17,7 @@ For each release build, keep:
 - package diagnostics sidecars when useful
   - `.metadata.json`
   - `.diagnostics.txt`
+- the app icon, `.icon.png`, which the feed's `package.icon.url` links
 - updater sidecars
   - `.update-feed.json`
   - `.AppImage.zsync` for AppImage releases

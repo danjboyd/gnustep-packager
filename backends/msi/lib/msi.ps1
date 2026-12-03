@@ -2295,10 +2295,15 @@ function Invoke-GpMsiPackage {
   $wixTools = Ensure-GpWixTools -Config $config -WorkPaths $workPaths -LogPath $LogPath
   $sources = Write-GpMsiSources -Context $Context -Config $config -WorkPaths $workPaths -WixTools $wixTools -LogPath $LogPath
   $artifacts = Build-GpMsiArtifacts -Context $Context -Config $config -WorkPaths $workPaths -WixTools $wixTools -Sources $sources -LogPath $LogPath
+  $iconSidecar = Write-GpPackageIconSidecar -Context $Context -ArtifactPath $artifacts.ArtifactPath
+  if ($null -ne $iconSidecar) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Wrote app icon sidecar: {0} ({1}x{2}, from {3})" -f $iconSidecar.Path, $iconSidecar.Width, $iconSidecar.Height, $iconSidecar.SourceField)
+    if ($iconSidecar.Warning) { Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $iconSidecar.Warning) }
+  }
   $updateFeedPath = $null
   $updateAssetEntry = New-GpMsiUpdateAssetEntry -Context $Context -Config $config -Artifacts $artifacts
   if ($null -ne $updateAssetEntry) {
-    $updateFeedPath = Write-GpUpdateFeedDocument -Context $Context -Backend "msi" -ArtifactPath $artifacts.ArtifactPath -Assets @($updateAssetEntry)
+    $updateFeedPath = Write-GpUpdateFeedDocument -Context $Context -Backend "msi" -ArtifactPath $artifacts.ArtifactPath -Assets @($updateAssetEntry) -Icon $iconSidecar
     if (-not [string]::IsNullOrWhiteSpace($updateFeedPath)) {
       Write-GpMsiLogLine -LogPath $LogPath -Message ("Wrote update feed sidecar: {0}" -f $updateFeedPath)
     }
