@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- MSI smoke launch: reading the launcher's stderr could throw "being used by
+  another process" when the app it started still held the file open, failing
+  validation after the MSI was already built. The read now shares write
+  access, and a diagnostics read never fails the run.
+
 ## v0.1.15
 
 ### Upgrading

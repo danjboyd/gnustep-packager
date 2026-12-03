@@ -2343,6 +2343,33 @@ function Get-GpMsiInstallPathGuess {
   return (Join-Path $env:ProgramFiles $Config.InstallDirectoryName)
 }
 
+function Read-GpMsiSharedTextFile {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  # The launcher's stderr is inherited by the app it starts, which may still
+  # hold it open for writing. File.ReadAllText allows only other readers and
+  # fails with "being used by another process", so share read, write and
+  # delete. A diagnostics read never fails the smoke run: "" on any error.
+  try {
+    $stream = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    try {
+      $reader = [System.IO.StreamReader]::new($stream)
+      try {
+        return $reader.ReadToEnd()
+      } finally {
+        $reader.Dispose()
+      }
+    } finally {
+      $stream.Dispose()
+    }
+  } catch {
+    return ""
+  }
+}
+
 function Get-GpMsiProcessesByExecutablePath {
   param(
     [Parameter(Mandatory = $true)]
@@ -2564,8 +2591,7 @@ function Invoke-GpMsiSmokeLaunch {
     $launcherError = ""
     foreach ($errorSource in @($launcherErrorLog, $launcherStderr)) {
       if ([string]::IsNullOrWhiteSpace($launcherError) -and (Test-Path -LiteralPath $errorSource)) {
-        # ReadAllText gives "" for an empty file, where Get-Content -Raw gives $null.
-        $launcherError = [System.IO.File]::ReadAllText($errorSource).Trim()
+        $launcherError = (Read-GpMsiSharedTextFile -Path $errorSource).Trim()
       }
     }
     if (-not [string]::IsNullOrWhiteSpace($launcherError)) {
