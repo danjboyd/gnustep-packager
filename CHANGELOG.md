@@ -16,6 +16,13 @@
   shows how. A new Windows CI job builds and smoke-tests the GUI sample on the
   patched toolchain.
 
+### Fixed
+- The WinUITheme example (`examples/downstream/manifest-gnustep-gui.template.json`,
+  `docs/consumer-setup.md`, `docs/manifest.md`) pinned `ref: v0.1.0`, a tag
+  plugins-themes-winuitheme doesn't have, so a copied template failed to fetch
+  the theme. It now pins `0.1.0-alpha13` (72f2a10, the commit Workforce's MSI
+  uses).
+
 ## v0.1.14
 
 ### Upgrading
