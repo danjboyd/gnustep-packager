@@ -89,7 +89,7 @@ in `state/cli-state.json`.
 ```yaml
 jobs:
   msi:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.14
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.15
     with:
       manifest-path: package.manifest.json
       backend: msi
@@ -100,8 +100,7 @@ jobs:
       gnustep-cli-bootstrap-ps1-sha256: 4d39c0e45c618dd38dad533bdc6decd9a4b4cbd92b913084b1d75043298e7bf7
 ```
 
-(Use the packager release that first carries `toolchain-variant` in place of
-`@v0.1.14`.)
+`toolchain-variant` needs packager v0.1.15 or later.
 
 - **MSI and AppImage.** gnustep-cli-new has no layer for macOS, so `patched`
   with `dmg` fails before setup. The Linux layer is described below.
@@ -131,7 +130,7 @@ switching, and the X11 window-type, shadow and rounded-corner series.
 ```yaml
 jobs:
   appimage:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@<release>
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.15
     with:
       manifest-path: package.manifest.json
       backend: appimage

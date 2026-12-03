@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## v0.1.15
+
+### Upgrading
+Change `@v0.1.14` to `@v0.1.15` in your `uses:` lines. The default toolchain
+stays gnustep-cli-new v0.1.8, and the default `toolchain-variant` is `stock`,
+so an app that changes nothing else builds as before. Then:
+
+- **Patched GNUstep libraries are opt-in.** `toolchain-variant: patched` lays
+  gnustep-cli-new's patch layer: on Windows (MSI, gnustep-cli-new v0.1.9 or
+  later) and Linux (AppImage, v0.1.10 or later; v0.1.14's layer carries 20
+  fixes, among them the X11 window-type, shadow and rounded-corner series).
+  Pin that gnustep-cli-new manifest and bootstrap too;
+  [docs/gnustep-cli-new-integration.md](docs/gnustep-cli-new-integration.md#the-patched-windows-toolchain-toolchain-variant)
+  shows both. With `patched`, AppImage validation fails if a stock copy of a
+  patched library reaches the AppDir, so stage the toolchain's three
+  libgnustep-gui copies, not links.
+- **The WinUITheme template ref works.** If you copied
+  `manifest-gnustep-gui.template.json`, change its `ref: v0.1.0` (a tag that
+  doesn't exist) to `0.1.0-alpha13`.
+
 ### Added
 - Reusable workflow (AppImage): `toolchain-variant: patched` works with
   gnustep-cli-new v0.1.10 or later, which publishes a Linux patch layer (the
