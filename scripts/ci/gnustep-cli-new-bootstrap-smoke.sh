@@ -10,6 +10,16 @@ bootstrap_ps1_sha256="${GP_GNUSTEP_CLI_BOOTSTRAP_PS1_SHA256-4bd3e6bf4e9e21688424
 install_root="${GP_GNUSTEP_CLI_ROOT:-/tmp/gnustep-cli-new}"
 log_root="${GP_GNUSTEP_CLI_LOG_ROOT:-/tmp/gnustep-cli-new-logs}"
 smoke_root="${GP_GNUSTEP_CLI_SMOKE_ROOT:-/tmp/gnustep-cli-new-smoke}"
+# "patched" also lays the release's patch layer (gnustep-cli-new v0.1.9 and
+# later on Windows, v0.1.10 and later on Linux). Unset or "stock" doesn't.
+toolchain_variant="${GP_TOOLCHAIN_VARIANT:-stock}"
+case "$toolchain_variant" in
+  stock|patched) ;;
+  *)
+    printf "GP_TOOLCHAIN_VARIANT must be 'stock' or 'patched', not '%s'\n" "$toolchain_variant" >&2
+    exit 2
+    ;;
+esac
 
 # The POSIX bootstrap only handles Linux and OpenBSD hosts. On MSYS2 the
 # Windows artifacts are installed by the PowerShell bootstrap instead.
@@ -113,7 +123,7 @@ write_report() {
     printf '%s\n\n' "- log root: $log_root"
     printf '## Command Contract\n\n'
     printf '```sh\n'
-    printf '%s --json --yes setup --user --root "%s" --manifest "%s"\n' "$(basename "$bootstrap_url")" "$install_root" "$manifest_url"
+    printf '%s --json --yes setup --user --root "%s" --manifest "%s"%s\n' "$(basename "$bootstrap_url")" "$install_root" "$manifest_url" "$(if [ "$toolchain_variant" = "patched" ]; then printf ' --variant patched'; fi)"
     printf 'gnustep --version\n'
     printf 'gnustep doctor --json --manifest "%s"\n' "$manifest_url"
     printf 'gnustep new cli-tool HelloPackager --json\n'
@@ -180,6 +190,12 @@ if [ -n "$bootstrap_sha256" ]; then
   fi
 fi
 
+variant_args=""
+if [ "$toolchain_variant" = "patched" ]; then
+  variant_args="--variant patched"
+fi
+printf 'gnustep-cli-new toolchain variant: %s\n' "$toolchain_variant" | tee -a "$log_root/gnustep-cli-new-selection.log"
+
 if [ "$windows_host" -eq 1 ]; then
   # The MSYS2 shell's minimal PATH usually omits PowerShell 7.
   pwsh_cmd=""
@@ -196,7 +212,7 @@ if [ "$windows_host" -eq 1 ]; then
   run_logged "$log_root/gnustep-cli-new-setup.log" \
     "$pwsh_cmd" -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$bootstrap_path")" \
     --json --yes setup --user --root "$(cygpath -w "$install_root")" \
-    --manifest "$manifest_url"
+    --manifest "$manifest_url" $variant_args
   # Keep the managed root's private usr/bin out of this shell: a second MSYS2
   # runtime ahead of ours replaces cat, tail and friends mid-script.
   PATH="$install_root/bin:$install_root/Tools:$install_root/System/Tools:$PATH"
@@ -204,7 +220,7 @@ else
   chmod +x "$bootstrap_path"
   run_logged "$log_root/gnustep-cli-new-setup.log" \
     "$bootstrap_path" --json --yes setup --user --root "$install_root" \
-    --manifest "$manifest_url"
+    --manifest "$manifest_url" $variant_args
   PATH="$install_root/bin:$install_root/Tools:$install_root/System/Tools:$PATH"
 fi
 export PATH

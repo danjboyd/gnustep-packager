@@ -365,6 +365,47 @@ Describe "Reusable workflow surface" {
     }
   }
 
+  It "passes --variant patched to the POSIX bootstrap only when GP_TOOLCHAIN_VARIANT is patched" {
+    if (-not $IsLinux) {
+      Set-ItResult -Skipped -Because "the POSIX smoke path runs on Linux"
+      return
+    }
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-bootstrap-variant-" + [guid]::NewGuid().ToString("N"))
+    try {
+      New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+      $bootstrap = Join-Path $tempRoot "gnustep-bootstrap.sh"
+      Set-Content -Path $bootstrap -Value @("#!/bin/sh", "printf '%s\n' ""`$*"" >>'$tempRoot/args'")
+      foreach ($case in @(
+        @{ Variant = "patched"; Expect = "--variant patched" },
+        @{ Variant = "stock"; Expect = $null },
+        @{ Variant = $null; Expect = $null }
+      )) {
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $tempRoot "args")
+        $envArgs = @("GP_GNUSTEP_CLI_BOOTSTRAP_URL=file://$bootstrap", "GP_GNUSTEP_CLI_BOOTSTRAP_SHA256=",
+          "GP_GNUSTEP_CLI_ROOT=$tempRoot/root", "GP_GNUSTEP_CLI_LOG_ROOT=$tempRoot/logs", "GP_GNUSTEP_CLI_SMOKE_ROOT=$tempRoot/smoke")
+        if ($case.Variant) { $envArgs += "GP_TOOLCHAIN_VARIANT=$($case.Variant)" } else { $envArgs = @("-u", "GP_TOOLCHAIN_VARIANT") + $envArgs }
+        # The fake bootstrap installs nothing, so the smoke fails at gnustep --version; only the setup call matters here.
+        & env @envArgs sh (Join-Path $script:repoRoot "scripts/ci/gnustep-cli-new-bootstrap-smoke.sh") *> $null
+        $recorded = Get-Content -Raw -LiteralPath (Join-Path $tempRoot "args")
+        $recorded | Should -Match '^--json --yes setup --user --root '
+        if ($case.Expect) {
+          $recorded.TrimEnd() | Should -Match ([regex]::Escape($case.Expect) + '$')
+        } else {
+          $recorded | Should -Not -Match '--variant'
+        }
+      }
+
+      $output = @(& env "GP_GNUSTEP_CLI_BOOTSTRAP_URL=file://$bootstrap" "GP_GNUSTEP_CLI_BOOTSTRAP_SHA256=" "GP_TOOLCHAIN_VARIANT=fancy" `
+          "GP_GNUSTEP_CLI_ROOT=$tempRoot/root" "GP_GNUSTEP_CLI_LOG_ROOT=$tempRoot/logs" "GP_GNUSTEP_CLI_SMOKE_ROOT=$tempRoot/smoke" `
+          sh (Join-Path $script:repoRoot "scripts/ci/gnustep-cli-new-bootstrap-smoke.sh") 2>&1)
+      $LASTEXITCODE | Should -Be 2
+      ($output -join "`n") | Should -Match "must be 'stock' or 'patched'"
+    }
+    finally {
+      Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tempRoot
+    }
+  }
+
   It "ships downstream hosted workflow examples with gnustep-cli-new manifest selection" {
     foreach ($text in @($script:downstreamMsiText, $script:downstreamAppImageText, $script:downstreamReleaseText)) {
       if ($text -notmatch [regex]::Escape("gnustep-cli-manifest-url")) {

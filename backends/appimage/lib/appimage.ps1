@@ -3680,6 +3680,45 @@ function Invoke-GpAppImageSmoke {
   }
 }
 
+# When the AppImage was built on gnustep-cli-new's patched Linux toolchain
+# (v0.1.10 and later), the GNUstep libraries the patch layer replaces must
+# reach the AppDir as the patched copies. The layer ships libgnustep-gui.so,
+# .so.0.32 and .so.0.32.0 as three real files rather than links, so a stage
+# that copies one name and links the others, or picks up an older stage, can
+# leave a stock copy behind. A stock copy fails validation: the app would
+# lose the carried fixes without anything saying so. Does nothing when the
+# toolchain root is unset, stock, or its layer records no stock digests.
+function Assert-GpAppImageCarriedFilesPatched {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$ExpandedRoot,
+    [string]$ToolchainRoot,
+    [string]$LogPath
+  )
+
+  if ([string]::IsNullOrWhiteSpace($ToolchainRoot)) {
+    return @()
+  }
+  $variantInfo = Get-GpToolchainVariant -Root $ToolchainRoot
+  if ($null -eq $variantInfo -or $variantInfo.variant -ne "patched") {
+    return @()
+  }
+  $stockCopies = @(Get-GpPayloadStockCarriedFiles -VariantInfo $variantInfo -PayloadRoot $ExpandedRoot)
+  if ($stockCopies.Count -eq 0) {
+    if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+      Write-GpAppImageLogLine -LogPath $LogPath -Message ("Patched toolchain (carry layer {0}): no stock copy of a carried file in the AppDir." -f $variantInfo.carryLayerRelease)
+    }
+    return @()
+  }
+  $lines = @($stockCopies | ForEach-Object { "{0} is the stock build of {1}" -f $_.RelativePath, $_.CarriedPath })
+  if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+    foreach ($line in $lines) {
+      Write-GpAppImageLogLine -LogPath $LogPath -Message ("Stock carried file: {0}" -f $line)
+    }
+  }
+  throw ("The toolchain at {0} is the patched variant (carry layer {1}), but the AppImage ships stock copies of files the patch layer replaces: {2}. Stage these from the patched toolchain root. The layer ships each name as its own real file, so copy all of them, not one name plus links to a stock copy." -f $ToolchainRoot, $variantInfo.carryLayerRelease, [string]::Join("; ", $lines))
+}
+
 function Invoke-GpAppImageValidation {
   param(
     [Parameter(Mandatory = $true)]
@@ -3764,6 +3803,7 @@ function Invoke-GpAppImageValidation {
   }
 
   $runtimeClosureResult = Invoke-GpAppImageRuntimeClosureValidation -Config $config -ExpandedRoot $expandedRoot -LogPath $runtimeClosureLog
+  Assert-GpAppImageCarriedFilesPatched -ExpandedRoot $expandedRoot -ToolchainRoot $env:GP_GNUSTEP_CLI_ROOT -LogPath $LogPath | Out-Null
   $caBundleStatus = Get-GpTlsCaBundleStatus -Context $Context -RootPath $expandedRoot
   if ($caBundleStatus.Warning) {
     Write-GpAppImageLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $caBundleStatus.Warning)

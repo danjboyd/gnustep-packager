@@ -103,11 +103,12 @@ jobs:
 (Use the packager release that first carries `toolchain-variant` in place of
 `@v0.1.14`.)
 
-- **MSI only.** gnustep-cli-new has no layer for Linux or macOS, so `patched`
-  with `appimage` or `dmg` fails before setup.
-- **Needs v0.1.9 or later.** The packager's default pin is still v0.1.8,
-  which has no layer, so pin the v0.1.9 manifest and bootstrap as above. A
-  release-asset manifest older than v0.1.9 fails before setup.
+- **MSI and AppImage.** gnustep-cli-new has no layer for macOS, so `patched`
+  with `dmg` fails before setup. The Linux layer is described below.
+- **Needs v0.1.9 or later (v0.1.10 for AppImage).** The packager's default
+  pin is still v0.1.8, which has no layer, so pin the manifest and bootstrap
+  as above. A release-asset manifest older than the backend's first layer
+  fails before setup.
 - **Checked after setup.** If the toolchain doesn't report `patched`, the run
   fails rather than package a stock toolchain under a patched name. The log
   lists the layer's release and each patch id. The "Report GNUstep Toolchain
@@ -116,6 +117,49 @@ jobs:
 - **Carried files are protected.** A package in `msys2-package-urls` that
   would replace one of the layer's files is refused with the clashing paths.
   Laying MSYS2's own build over a patched DLL would quietly undo the patches.
+
+### The patched Linux toolchain (AppImage)
+
+gnustep-cli-new v0.1.10 and later also publish a layer for each Linux target.
+It replaces four files under the toolchain root: the back bundle
+(`Local/Library/Bundles/libgnustep-back-032.bundle/libgnustep-back-032`) and
+`Local/Library/Libraries/libgnustep-gui.so`, `.so.0.32` and `.so.0.32.0`. The
+three gui names are **three real copies**, not a file and two links. v0.1.14's
+layer carries 20 patches, among them the Command-key key bindings, live theme
+switching, and the X11 window-type, shadow and rounded-corner series.
+
+```yaml
+jobs:
+  appimage:
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@<release>
+    with:
+      manifest-path: package.manifest.json
+      backend: appimage
+      toolchain-variant: patched
+      gnustep-cli-manifest-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/release-manifest.json
+      gnustep-cli-bootstrap-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/gnustep-bootstrap.sh
+      gnustep-cli-bootstrap-sha256: b6731481db237651045c844af409fd06711bbd96ecfc9ce569f09cffead22b94
+      gnustep-cli-bootstrap-ps1-sha256: 7a36112085576072007e6d0f2c5b8a96926b00d8683826d5cc76ed24fd0aff75
+```
+
+- **Setup and check.** The bootstrap gets `--variant patched`, and a "Check
+  Toolchain Variant (Linux)" step fails the run unless the root reports
+  `patched`. It logs the layer's release, patch ids and carried files.
+- **Stage all three gui copies.** Your stage script copies the GNUstep
+  runtime into the AppImage, so it must take the patched files from the
+  toolchain root (`$GP_GNUSTEP_CLI_ROOT`). Copy each of the three
+  `libgnustep-gui.so*` names, plus the back bundle if you ship it. Don't copy
+  one name and recreate the others as links to an older copy.
+- **Stock copies fail validation.** The layer records each file's stock and
+  patched digest. When the build's toolchain is patched, AppImage validation
+  hashes every AppDir file with a carried file's name. It fails if one is the
+  stock build, naming the file, because the app would lose the fixes without
+  any other sign. Files with other names, and copies built elsewhere, aren't
+  judged.
+- **libXfixes.** The patched back bundle links `libXfixes.so.3`. If you bundle
+  X libraries, bundle it too: the strict runtime-closure check reports it as
+  missing otherwise. gnustep-cli-new v0.1.10 also lists `unzip` and libXfixes
+  as host prerequisites for setup.
 
 ### Pinning only the manifest
 
