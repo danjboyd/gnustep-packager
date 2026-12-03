@@ -49,7 +49,8 @@ input that should be there.
     "seedDomainMatchesRuntimeHint": true,
     "seeds": [ { "key": "GSTheme", "value": "Adwaita", "policy": "each-launch-if-absent", "rank": 1 } ],
     "env": [ { "key": "GSTheme", "value": "Adwaita", "policy": "ifUnset", "rank": null, "effect": "not read by gnustep-base/gui; informational only" } ],
-    "globalDefaultsTheme": { "value": "Adwaita", "desktops": ["GNOME"], "rank": 2 }
+    "globalDefaultsTheme": { "value": "Adwaita", "desktops": ["GNOME"], "rank": 2 },
+    "store": { "kind": "files", "source": "GNUstep.conf", "userDefaultsDir": "GNUstep/Defaults", "relative": true }
   },
   "search": { "gnustepConfig": true, "userLibrary": "~/GNUstep/Library", "order": ["user", "payload"] },
   "themes": [
@@ -162,6 +163,23 @@ input that should be there.
   - AppRun doesn't turn the variable into a `-GSTheme` argument.
   A `-GSTheme` argument given at launch outranks all of these, and isn't
   recorded.
+
+- **`store`:** where the runtime keeps user defaults, read from the
+  `GNUstep.conf` the app reads:
+  - `kind: "files"` gives `GNUSTEP_USER_DEFAULTS_DIR` verbatim, with
+    `relative: false` when it's absolute; a relative value is under the
+    user's home.
+  - `kind: "registry"` means `:REGISTRY:`.
+  - `kind: "unknown"` with `source: "build-default"` means the conf doesn't
+    set it, or the packager wrote no conf, so gnustep-base's compiled-in
+    default applies.
+  - The report says only what the build configured. Whether the seed really
+    lands there is a fact about one built artifact, so it isn't in the report
+    (`docs/msi-theme-metadata.md`, Decision 3).
+
+  The field has the same shape in the MSI report
+  (`docs/msi-theme-metadata.md`). The schema-1 sidecar carries it too: shipped
+  readers ignore keys they don't know.
 
 ### Search
 

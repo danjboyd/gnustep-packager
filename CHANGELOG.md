@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Added
+- MSI: the payload's `metadata/gnustep-packager-theme-report.json` is now
+  formatVersion 2, as in the AppImage, with `app`, `defaults` and `search`,
+  and every theme in the payload, not only provisioned ones. Paths are
+  relative to INSTALLDIR with forward slashes. The format was agreed with
+  gnustep-themes (`docs/msi-theme-metadata.md`). There's no sidecar beside
+  the `.msi` yet.
+- Theme reports (AppImage and MSI): `defaults.store` names where the runtime
+  keeps user defaults, read from its GNUstep.conf. It's `files` (with
+  `userDefaultsDir` verbatim and `relative`), `registry` (`:REGISTRY:`), or
+  `unknown` (`source: "build-default"`). It says what the build configured;
+  whether a seed lands there belongs to validation, beside the artifact. The
+  AppImage sidecar stays at schema 1 and carries the field.
+- MSI validation, on a hosted runner: after the smoke launch, it checks
+  that the launcher's GSTheme seed landed in the store the theme report
+  names. It records the result as `themeDefaultsStore` in the MSI's
+  `metadata.json`: `kind`, `configuredPath`, `foundPath`, `verified`,
+  `checkedBy`, and the artifact's `sha256`. A miss is a warning, not a
+  failure. Off a hosted runner the check is skipped.
 - Reusable workflow (MSI): a `toolchain-variant` input, `stock` (the default)
   or `patched`. `patched` sets up gnustep-cli-new's Windows patch layer
   (v0.1.9 or later: 18 carried GNUstep fixes in four rebuilt files) with the

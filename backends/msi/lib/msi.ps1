@@ -1765,6 +1765,57 @@ function Write-GpMsiLauncherConfig {
   return $configPath
 }
 
+# The GNUstep.conf the installed runtime reads, as text, or $null when the
+# payload has none it can point to. gnustep-base on Windows looks for it
+# relative to its own DLL; an MSYS2-style runtime keeps it at
+# runtime/etc/GNUstep/GNUstep.conf. Otherwise a single etc/GNUstep/GNUstep.conf
+# anywhere in the payload is taken; with none, or several, it's unknown.
+function Get-GpMsiPayloadGnustepConfText {
+  param([Parameter(Mandatory = $true)][string]$InstallRoot)
+
+  $preferred = Join-Path $InstallRoot (Join-Path "runtime" (Join-Path "etc" (Join-Path "GNUstep" "GNUstep.conf")))
+  if (Test-Path -LiteralPath $preferred -PathType Leaf) {
+    return (Get-Content -Raw -LiteralPath $preferred)
+  }
+  $found = @(Get-ChildItem -LiteralPath $InstallRoot -Recurse -File -Filter "GNUstep.conf" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Directory.Name -eq "GNUstep" -and $_.Directory.Parent -and $_.Directory.Parent.Name -eq "etc" })
+  if ($found.Count -eq 1) {
+    return (Get-Content -Raw -LiteralPath $found[0].FullName)
+  }
+  return $null
+}
+
+# Writes the formatVersion 2 theme report into the MSI install tree's metadata
+# root (docs/msi-theme-metadata.md, phase 1), replacing the v1 copy staged
+# there. The stage's own v1 report, which the theme-reuse check reads, is
+# untouched. Paths are relative to INSTALLDIR with forward slashes. Returns its
+# path, or $null when the payload has no themes.
+function Write-GpMsiThemeReport {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Context,
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [Parameter(Mandatory = $true)][string]$MetadataRoot,
+    [string]$LogPath
+  )
+
+  $reportPath = Join-Path $MetadataRoot "gnustep-packager-theme-report.json"
+  $existing = $null
+  if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+    try { $existing = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable } catch { $existing = $null }
+  }
+  $launch = Get-GpLaunchContract -Context $Context
+  $report = New-GpThemeReport -PayloadRoot $InstallRoot -ExistingReport $existing -Package $Context.Manifest["package"] `
+    -EntryRelativePath $launch.EntryRelativePath -AppDefaults (Get-GpMsiAppDomainDefaults -Context $Context) `
+    -LaunchEnvironment $launch.Environment -GnustepConfig $null -PayloadPrefix "" -Backend "msi" `
+    -GnustepConfText (Get-GpMsiPayloadGnustepConfText -InstallRoot $InstallRoot)
+  if ($null -eq $report) { return $null }
+  Write-GpJsonDocument -Document $report -Path $reportPath
+  if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Wrote theme report (formatVersion 2, {0} theme(s), defaults store {1}): {2}" -f @($report["themes"]).Count, $report["defaults"]["store"]["kind"], $reportPath)
+  }
+  return $reportPath
+}
+
 function Prepare-GpMsiInstallTree {
   param(
     [Parameter(Mandatory = $true)]
@@ -1808,6 +1859,7 @@ function Prepare-GpMsiInstallTree {
   if (-not [string]::IsNullOrWhiteSpace($updateRuntimeConfigPath)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Generated updater runtime config: {0}" -f $updateRuntimeConfigPath)
   }
+  $themeReportPath = Write-GpMsiThemeReport -Context $Context -InstallRoot $WorkPaths.InstallRoot -MetadataRoot $metadataRoot -LogPath $LogPath
   $packageContract = Invoke-GpPackageContractAssertions -Context $Context -Scope "package" -Backend "msi" -RootPath $WorkPaths.InstallRoot
   foreach ($line in @($packageContract.Lines)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Package contract: {0}" -f $line)
@@ -1837,6 +1889,7 @@ function Prepare-GpMsiInstallTree {
     LauncherConfigPath = $launcherConfigPath
     NoticeReportPath = $noticeReport.ReportPath
     UpdateRuntimeConfigPath = $updateRuntimeConfigPath
+    ThemeReportPath = $themeReportPath
     RuntimeNotices = @($noticeReport.Entries)
     UnresolvedDependencies = [string[]]@($runtimeClosure.UnresolvedDependencies)
     IgnoredRuntimeDependencies = [string[]]@($runtimeClosure.IgnoredDependencies)
@@ -2609,6 +2662,119 @@ function Invoke-GpMsiSmokeLaunch {
   }
 }
 
+# Read-only. gnustep-base's registry store keeps each domain under a key
+# below HKCU\Software\GNUstep, with base64-encoded value names (run 4 of
+# TrellisPreview showed "R0ROQ1NlcnZlcg==" for GDNCServer). Returns the key as
+# a forward-slash path when a value named GSTheme (plain or base64) holds
+# Theme, else $null. Off Windows there is no registry, so it's always $null.
+function Find-GpMsiRegistryDefaultsSeed {
+  param([AllowNull()][string]$Domain, [Parameter(Mandatory = $true)][string]$Theme)
+
+  if ([string]::IsNullOrWhiteSpace($Domain) -or -not (Test-Path -LiteralPath "HKCU:\Software\GNUstep" -ErrorAction SilentlyContinue)) { return $null }
+  $encodedName = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("GSTheme"))
+  $keys = @(Get-ChildItem -LiteralPath "HKCU:\Software\GNUstep" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -eq $Domain })
+  foreach ($key in $keys) {
+    foreach ($name in @($key.GetValueNames())) {
+      if ($name -ne "GSTheme" -and $name -ne $encodedName) { continue }
+      $raw = $key.GetValue($name)
+      $text = if ($raw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($raw) } else { [string]$raw }
+      if ($text -match [regex]::Escape($Theme)) {
+        return (($key.Name -replace '^HKEY_CURRENT_USER', 'HKCU') -replace '\\', '/')
+      }
+    }
+  }
+  return $null
+}
+
+# Log-only: every key under HKCU\Software\GNUstep with its value names
+# decoded, so a reader can see where a runtime put its defaults.
+function Get-GpMsiRegistryDefaultsHint {
+  if (-not (Test-Path -LiteralPath "HKCU:\Software\GNUstep" -ErrorAction SilentlyContinue)) { return "no HKCU/Software/GNUstep" }
+  $parts = foreach ($key in @(Get-Item -LiteralPath "HKCU:\Software\GNUstep") + @(Get-ChildItem -LiteralPath "HKCU:\Software\GNUstep" -Recurse -ErrorAction SilentlyContinue)) {
+    $names = foreach ($name in @($key.GetValueNames())) {
+      try { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($name)) } catch { $name }
+    }
+    "{0} [{1}]" -f ($key.Name -replace '^HKEY_CURRENT_USER', 'HKCU'), ([string]::Join(",", @($names)))
+  }
+  return [string]::Join("; ", @($parts | Select-Object -First 20))
+}
+
+# After the smoke launch: did the launcher's GSTheme seed land in the store
+# the installed theme report names? Only on a hosted runner, because the smoke
+# launch writes to the real user's defaults (and HKCU), which a local run
+# must not be asked to prove (#8624). Records the result in the MSI's
+# metadata.json; returns the record, or $null when there's nothing to check.
+function Test-GpMsiDefaultsStoreSeed {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Config,
+    [Parameter(Mandatory = $true)][string]$InstallPath,
+    [string]$LogPath
+  )
+
+  $reportPath = Join-Path (Resolve-GpPathRelativeToBase -BasePath $InstallPath -Path $Config.MetadataRootRelative) "gnustep-packager-theme-report.json"
+  if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { return $null }
+  $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable
+  if ([int]$report["formatVersion"] -lt 2 -or -not $report.Contains("defaults")) { return $null }
+  $defaults = $report["defaults"]
+  $seed = @($defaults["seeds"] | Where-Object { $_ -and $_["key"] -eq "GSTheme" }) | Select-Object -First 1
+  if ($null -eq $seed -or -not $defaults.Contains("store")) { return $null }
+  $store = $defaults["store"]
+
+  if ($env:GITHUB_ACTIONS -ne "true") {
+    Write-GpMsiLogLine -LogPath $LogPath -Message "Defaults store check skipped: it runs only on a hosted runner (it reads what the smoke launch wrote to the real user's defaults)."
+    return $null
+  }
+
+  $domain = [string]$defaults["seedDomain"]
+  $theme = [string]$seed["value"]
+  $found = $null
+  # gnustep-base on Windows takes the home from HOMEDRIVE+HOMEPATH, else USERPROFILE.
+  $homeDirectory = if ($env:HOMEDRIVE -and $env:HOMEPATH) { $env:HOMEDRIVE + $env:HOMEPATH } else { $env:USERPROFILE }
+  switch ([string]$store["kind"]) {
+    "files" {
+      $path = Get-GpDefaultsStoreSeedPath -Store $store -Domain $domain -HomeDirectory $homeDirectory
+      if ($path -and (Test-GpDefaultsPlistHasTheme -Path $path -Theme $theme)) { $found = $path }
+    }
+    "registry" {
+      $found = Find-GpMsiRegistryDefaultsSeed -Domain $domain -Theme $theme
+    }
+    default {
+      # unknown: look in the usual places (files, then the registry), but a
+      # hit doesn't make it verified; it tells gnustep-themes where it went.
+      $guess = Join-Path $homeDirectory ("GNUstep/Defaults/" + $domain + ".plist")
+      if (Test-GpDefaultsPlistHasTheme -Path $guess -Theme $theme) {
+        $found = $guess
+      } else {
+        $registryPath = Find-GpMsiRegistryDefaultsSeed -Domain $domain -Theme $theme
+        if ($registryPath) { $found = $registryPath }
+      }
+      if (-not $found) {
+        # Log-only hint: any <domain>.plist under the profile, so a reader
+        # can see where this runtime's compiled-in default put it.
+        $hints = @(Get-ChildItem -LiteralPath $homeDirectory -Recurse -File -Filter ($domain + ".plist") -ErrorAction SilentlyContinue | Select-Object -First 5 -ExpandProperty FullName)
+        Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store hint: {0}" -f $(if ($hints.Count) { [string]::Join("; ", $hints) } else { "no $domain.plist under $homeDirectory; HOME=$($env:HOME)" }))
+        Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store registry hint: {0}" -f (Get-GpMsiRegistryDefaultsHint))
+      }
+    }
+  }
+
+  $verified = ($null -ne $found -and [string]$store["kind"] -ne "unknown")
+  $record = New-GpThemeDefaultsStoreRecord -Store $store -FoundPath $found -Verified $verified -CheckedBy "msi validation (hosted runner)" -ArtifactPath $Config.ArtifactPlan.ArtifactPath
+  $metadataPath = (Get-GpMsiSidecarPaths -Config $Config).MetadataPath
+  if (Test-Path -LiteralPath $metadataPath -PathType Leaf) {
+    Set-GpJsonDocumentKey -Path $metadataPath -Key "themeDefaultsStore" -Value $record
+  }
+  Write-GpMsiLogLine -LogPath $LogPath -Message ("Defaults store check: kind {0}, seed GSTheme={1} for {2}: {3}" -f $record["kind"], $theme, $domain, $(if ($found) { "found at " + $record["foundPath"] } else { "not found" }))
+  if ([string]$store["kind"] -ne "unknown" -and $null -eq $found) {
+    # A warning, not a failure: the record says verified=false, and turning
+    # this into a gate is a separate decision.
+    $warning = ("WARNING: the launcher's GSTheme seed didn't land in the {0} store the theme report names ({1}). See docs/msi-theme-metadata.md." -f $store["kind"], $(if ($store["userDefaultsDir"]) { $store["userDefaultsDir"] } else { "registry" }))
+    Write-GpMsiLogLine -LogPath $LogPath -Message $warning
+    if ($env:GITHUB_ACTIONS -eq "true") { Write-Host ("::warning::" + $warning.Substring(9)) }
+  }
+  return $record
+}
+
 function Invoke-GpMsiValidation {
   param(
     [Parameter(Mandatory = $true)]
@@ -2739,6 +2905,7 @@ function Invoke-GpMsiValidation {
       -TimeoutSeconds $validationPlan.TimeoutSeconds `
       -StayAliveSeconds $validationPlan.StayAliveSeconds `
       -LogPath $LogPath
+    Test-GpMsiDefaultsStoreSeed -Config $config -InstallPath $installPath -LogPath $LogPath | Out-Null
   }
 
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Uninstalling MSI: {0}" -f $artifactPath)
