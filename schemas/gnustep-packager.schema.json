@@ -443,6 +443,11 @@
             "type": "string",
             "minLength": 1
           },
+          "sourceSubdirectory": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory inside the theme's source (repo checkout or workspacePath) where the build runs, for repositories that hold several themes. Relative, without '..'."
+          },
           "build": {
             "type": "object",
             "additionalProperties": false,

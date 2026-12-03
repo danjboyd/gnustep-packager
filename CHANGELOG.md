@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- `themeInputs[].sourceSubdirectory`: where in the theme's source the build
+  runs, for a repository that holds several themes (funthemes builds Gumdrop
+  from `Themes/Gumdrop`). The default build and install command then runs
+  there, with no `build.command` needed. It must be relative and can't
+  contain `..`. A missing directory fails that theme input, and changing the
+  value rebuilds rather than reusing the last result. The theme report
+  records it.
 - Reusable workflow (MSI): a `toolchain-variant` input, `stock` (the default)
   or `patched`. `patched` sets up gnustep-cli-new's Windows patch layer
   (v0.1.9 or later: 18 carried GNUstep fixes in four rebuilt files) with the

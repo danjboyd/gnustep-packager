@@ -761,6 +761,7 @@ function Get-GpThemeInputs {
       Required = [bool]($item.Contains("required") -and $item["required"])
       Default = [bool]($item.Contains("default") -and $item["default"])
       WorkspacePath = $(if ($item.Contains("workspacePath")) { [string]$item["workspacePath"] } else { $null })
+      SourceSubdirectory = $(if ($item.Contains("sourceSubdirectory")) { ([string]$item["sourceSubdirectory"] -replace '\\', '/').Trim('/') } else { $null })
       BuildCommand = $(if ($build.Contains("command")) { [string]$build["command"] } else { $null })
       InstallCommand = $(if ($build.Contains("installCommand")) { [string]$build["installCommand"] } else { $null })
       BuildEnvironment = $(if ($build.Contains("environment") -and ($build["environment"] -is [System.Collections.IDictionary])) { [hashtable](Copy-GpValue -Value $build["environment"]) } else { @{} })
@@ -1747,6 +1748,12 @@ function Test-GpManifest {
         }
         if ($themeInput.Contains("workspacePath") -and -not (Test-StringValue $themeInput["workspacePath"])) {
           Add-Issue "$label.workspacePath must be a non-empty string when present."
+        }
+        if ($themeInput.Contains("sourceSubdirectory")) {
+          $subdirectoryProblem = Get-GpThemeSourceSubdirectoryProblem -Value $themeInput["sourceSubdirectory"]
+          if ($subdirectoryProblem) {
+            Add-Issue "$label.sourceSubdirectory $subdirectoryProblem"
+          }
         }
         if (-not $themeInput.Contains("required") -or -not ($themeInput["required"] -is [bool])) {
           Add-Issue "$label.required must be a boolean."
@@ -5688,6 +5695,51 @@ function Get-GpThemeBuildShellConfig {
   return $shell
 }
 
+# themeInputs[].sourceSubdirectory: where in the checkout the theme builds,
+# for a repository that holds several themes (funthemes builds Gumdrop from
+# Themes/Gumdrop, which reaches ../../Shared). Relative to the checkout, and
+# kept inside it. Returns $null when the value is fine, else what's wrong.
+function Get-GpThemeSourceSubdirectoryProblem {
+  param($Value)
+
+  if (-not ($Value -is [string]) -or [string]::IsNullOrWhiteSpace($Value)) {
+    return "must be a non-empty string when present."
+  }
+  $normalized = ($Value -replace '\\', '/').Trim()
+  if ($normalized.StartsWith("/") -or $normalized -match '^[A-Za-z]:') {
+    return "must be relative to the theme's source, not '$Value'."
+  }
+  $segments = @($normalized.Split('/') | Where-Object { $_ -ne "" -and $_ -ne "." })
+  if ($segments.Count -eq 0) {
+    return "must name a directory below the theme's source, not '$Value'."
+  }
+  if ($segments -contains "..") {
+    return "must stay inside the theme's source; '..' isn't allowed in '$Value'."
+  }
+  return $null
+}
+
+# The directory a theme's build runs in: the checkout, or its
+# sourceSubdirectory. Throws when the subdirectory isn't there.
+function Resolve-GpThemeBuildPath {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Theme,
+    [Parameter(Mandatory = $true)]
+    [string]$SourcePath,
+    [switch]$DryRun
+  )
+
+  if ([string]::IsNullOrWhiteSpace([string]$Theme.SourceSubdirectory)) {
+    return $SourcePath
+  }
+  $buildPath = Join-Path $SourcePath ([string]$Theme.SourceSubdirectory)
+  if (-not $DryRun -and -not (Test-Path -LiteralPath $buildPath -PathType Container)) {
+    throw ("sourceSubdirectory '{0}' was not found in the theme's source {1}." -f $Theme.SourceSubdirectory, $SourcePath)
+  }
+  return $buildPath
+}
+
 function Get-GpThemeBuildCommand {
   param(
     [Parameter(Mandatory = $true)]
@@ -5824,6 +5876,7 @@ function Write-GpThemePayloadReport {
       source = [ordered]@{
         repo = $theme.Repo
         workspacePath = $theme.WorkspacePath
+        sourceSubdirectory = $(if ($theme.PSObject.Properties["SourceSubdirectory"]) { $theme.SourceSubdirectory } else { $null })
         sourcePath = $theme.SourcePath
         ref = $theme.RequestedRef
         resolvedCommit = $theme.ResolvedCommit
@@ -5903,6 +5956,10 @@ function Get-GpThemeProvisioningCurrentResult {
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.WorkspacePath) -and [string]$theme.WorkspacePath -ne [string]$source["workspacePath"]) {
         return $null
       }
+      $reportedSubdirectory = if ($source.Contains("sourceSubdirectory")) { [string]$source["sourceSubdirectory"] } else { "" }
+      if ([string]$theme.SourceSubdirectory -ne $reportedSubdirectory) {
+        return $null
+      }
 
       $stagedRelativePath = if ($match.Contains("stagedPath")) { [string]$match["stagedPath"] } else { $null }
       if ([string]::IsNullOrWhiteSpace($stagedRelativePath)) {
@@ -5919,6 +5976,7 @@ function Get-GpThemeProvisioningCurrentResult {
         Name = $theme.Name
         Repo = $theme.Repo
         WorkspacePath = $theme.WorkspacePath
+        SourceSubdirectory = $theme.SourceSubdirectory
         SourcePath = $(if ($source.Contains("sourcePath")) { [string]$source["sourcePath"] } else { $null })
         RequestedRef = $theme.Ref
         ResolvedCommit = $(if ($source.Contains("resolvedCommit")) { [string]$source["resolvedCommit"] } else { $null })
@@ -5993,6 +6051,7 @@ function Invoke-GpThemeProvisioning {
     $lines.Add(("THEME   {0} required={1} default={2}" -f $theme.Name, $theme.Required, $theme.Default)) | Out-Null
     try {
       $sourcePath = Resolve-GpThemeSourcePath -Context $Context -Theme $theme -SourceRoot $sourceRoot -DryRun:$DryRun
+      $buildPath = Resolve-GpThemeBuildPath -Theme $theme -SourcePath $sourcePath -DryRun:$DryRun
       $installRoot = Join-Path $installBaseRoot $theme.Name
       $resolvedCommit = if ($DryRun) { $null } else { Get-GpGitResolvedCommit -Path $sourcePath }
       $shellConfig = Get-GpThemeBuildShellConfig -Context $Context -Theme $theme -InstallRoot $installRoot -Backend $Backend
@@ -6001,6 +6060,7 @@ function Invoke-GpThemeProvisioning {
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.Repo)) { $lines.Add(("REPO    {0}" -f $theme.Repo)) | Out-Null }
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.Ref)) { $lines.Add(("REF     {0}" -f $theme.Ref)) | Out-Null }
       if (-not [string]::IsNullOrWhiteSpace($resolvedCommit)) { $lines.Add(("COMMIT  {0}" -f $resolvedCommit)) | Out-Null }
+      if ($buildPath -ne $sourcePath) { $lines.Add(("SUBDIR  {0}" -f $theme.SourceSubdirectory)) | Out-Null }
       $lines.Add(("BUILD   {0}" -f $buildCommand)) | Out-Null
 
       if ($DryRun) {
@@ -6008,6 +6068,7 @@ function Invoke-GpThemeProvisioning {
           Name = $theme.Name
           Repo = $theme.Repo
           WorkspacePath = $theme.WorkspacePath
+          SourceSubdirectory = $theme.SourceSubdirectory
           SourcePath = $sourcePath
           RequestedRef = $theme.Ref
           ResolvedCommit = $resolvedCommit
@@ -6022,9 +6083,9 @@ function Invoke-GpThemeProvisioning {
       Ensure-GpDirectory -Path $installRoot | Out-Null
       $invocation = Get-GpShellInvocation -ShellConfig $shellConfig -Command $buildCommand
       $themeLogPath = New-GpCommandLogPath -Context $Context -CommandName ("provision-theme-" + $theme.Name)
-      Invoke-GpShellCommand -Invocation $invocation -WorkingDirectory $sourcePath -LogPath $themeLogPath | Out-Null
+      Invoke-GpShellCommand -Invocation $invocation -WorkingDirectory $buildPath -LogPath $themeLogPath | Out-Null
 
-      $bundlePath = Find-GpInstalledThemeBundle -Roots @($installRoot, $sourcePath) -ThemeName $theme.Name
+      $bundlePath = Find-GpInstalledThemeBundle -Roots @($installRoot, $buildPath) -ThemeName $theme.Name
       if ([string]::IsNullOrWhiteSpace($bundlePath)) {
         throw ("Theme bundle {0}.theme was not found after build/install. Checked {1} and {2}." -f $theme.Name, $installRoot, $sourcePath)
       }
@@ -6035,6 +6096,7 @@ function Invoke-GpThemeProvisioning {
         Name = $theme.Name
         Repo = $theme.Repo
         WorkspacePath = $theme.WorkspacePath
+        SourceSubdirectory = $theme.SourceSubdirectory
         SourcePath = $sourcePath
         RequestedRef = $theme.Ref
         ResolvedCommit = $resolvedCommit
