@@ -56,7 +56,7 @@ scripts. A required Windows theme can be declared as:
     {
       "name": "WinUITheme",
       "repo": "https://github.com/danjboyd/plugins-themes-winuitheme.git",
-      "ref": "v0.1.0",
+      "ref": "0.1.0-alpha13",
       "platforms": ["windows"],
       "required": true,
       "default": true
