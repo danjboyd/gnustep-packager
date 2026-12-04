@@ -1090,6 +1090,9 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "requireToolchainLibraries": {
+                  "type": "boolean"
+                },
                 "requireLoaderSearchPath": {
                   "type": "boolean"
                 },

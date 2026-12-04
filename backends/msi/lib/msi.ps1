@@ -320,6 +320,7 @@ function Get-GpMsiConfig {
     FallbackRuntimeRoot = [string]$backend["fallbackRuntimeRoot"]
     RuntimeSearchRoots = [string[]]@($backend["runtimeSearchRoots"])
     RequireLoaderSearchPath = [bool]$(if ($backend["validation"] -is [System.Collections.IDictionary] -and $backend["validation"].Contains("requireLoaderSearchPath")) { $backend["validation"]["requireLoaderSearchPath"] } else { $false })
+    RequireToolchainLibraries = [bool]$(if ($backend["validation"] -is [System.Collections.IDictionary] -and $backend["validation"].Contains("requireToolchainLibraries")) { $backend["validation"]["requireToolchainLibraries"] } else { $false })
     UnresolvedDependencyPolicy = [string]$backend["unresolvedDependencyPolicy"]
     IgnoredRuntimeDependencies = [string[]]@($backend["ignoredRuntimeDependencies"])
     ArtifactPlan = $artifactPlan
@@ -1145,6 +1146,47 @@ function Get-GpMsiRuntimeClosureAnalysis {
 # would fail to start with "The code execution cannot proceed because X.dll
 # was not found". Warns, or throws with
 # backends.msi.validation.requireLoaderSearchPath.
+# Reports GNUstep runtime libraries in the install tree that aren't
+# byte-identical to the toolchain's (Get-GpPayloadForeignToolchainLibraries):
+# a stale gnustep-base-1_31.dll beside 1_32 after a GNUstep update, or a copy
+# from an older stage. Needs the gnustep-cli-new root (GP_GNUSTEP_CLI_ROOT);
+# does nothing without it. Warns, or throws with
+# backends.msi.validation.requireToolchainLibraries.
+function Assert-GpMsiToolchainLibraries {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Config,
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [string]$ToolchainRoot,
+    [string]$LogPath
+  )
+
+  if ([string]::IsNullOrWhiteSpace($ToolchainRoot) -or -not (Test-Path -LiteralPath $ToolchainRoot -PathType Container)) {
+    return [string[]]@()
+  }
+  $require = [bool]($Config.PSObject.Properties["RequireToolchainLibraries"] -and $Config.RequireToolchainLibraries)
+  $records = @(Get-GpPayloadForeignToolchainLibraries -ToolchainRoot $ToolchainRoot -PayloadRoot $InstallRoot)
+  if ($LogPath) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("GNUstep library check (against {0}): {1} issue(s){2}" -f $ToolchainRoot, $records.Count, $(if ($records.Count -gt 0 -and -not $require) { "; warning only (set backends.msi.validation.requireToolchainLibraries to fail)" } else { "" }))
+  }
+  $lines = @(
+    foreach ($record in $records) {
+      if ($record.Reason -eq "not-in-toolchain") {
+        "{0} is not in the toolchain the app was built with (sha256 {1}); a leftover from another GNUstep version?" -f $record.RelativePath, $record.Sha256
+      } else {
+        "{0} differs from the toolchain's copy (payload sha256 {1}; toolchain {2})" -f $record.RelativePath, $record.Sha256, $record.ToolchainSha256
+      }
+    }
+  )
+  foreach ($line in $lines) {
+    if ($LogPath) { Write-GpMsiLogLine -LogPath $LogPath -Message ("{0} {1}" -f $(if ($require) { "ERROR" } else { "WARNING" }), $line) }
+    if (-not $require) { Write-Warning ("MSI: {0}" -f $line) }
+  }
+  if ($require -and $lines.Count -gt 0) {
+    throw ("MSI GNUstep library check: {0} librar(ies) in the install tree are not the toolchain's. Stage them from {1}, and clear the stage of older GNUstep versions. {2}" -f $lines.Count, $ToolchainRoot, [string]::Join(" | ", $lines))
+  }
+  return [string[]]$lines
+}
+
 function Assert-GpMsiLoaderSearchPath {
   param(
     [Parameter(Mandatory = $true)][psobject]$Config,
@@ -1827,6 +1869,7 @@ function Prepare-GpMsiInstallTree {
     -IgnoredDependencies @($Config.IgnoredRuntimeDependencies)
   Assert-GpMsiRuntimeClosurePolicy -Config $Config -RuntimeClosure $runtimeClosure -LogPath $LogPath
   Assert-GpMsiLoaderSearchPath -Config $Config -Analysis $runtimeClosureAnalysis -LogPath $LogPath | Out-Null
+  Assert-GpMsiToolchainLibraries -Config $Config -InstallRoot $WorkPaths.InstallRoot -ToolchainRoot $env:GP_GNUSTEP_CLI_ROOT -LogPath $LogPath | Out-Null
   foreach ($line in @(Get-GpMsiMissingDependencySummaryLines -Analysis $runtimeClosureAnalysis)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message $line
   }

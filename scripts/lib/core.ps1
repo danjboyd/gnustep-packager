@@ -3095,6 +3095,111 @@ function Test-GpToolchainPin {
 # matters: the Linux v0.1.8 toolchain says base 1.31.1 but is built from
 # libs-base master, while Windows ships MSYS2's 1.31.1 release headers. Returns
 # $null when the root has no GNUstep headers.
+# The GNUstep MSYS2 packages a Windows toolchain root was assembled from, read
+# from its pacman database (<root>/var/lib/pacman/local/<name>-<version>/desc).
+# gnustep-cli-new's doctor reads the same place for managed.toolchain.sources.
+# Returns name (without the mingw-w64-clang-x86_64- prefix) and version
+# (pkgver-pkgrel), sorted by name; empty when the root has no database.
+function Get-GpToolchainMsys2Packages {
+  param([Parameter(Mandatory = $true)][string]$Root)
+
+  $database = Join-Path $Root "var/lib/pacman/local"
+  if (-not (Test-Path -LiteralPath $database -PathType Container)) {
+    return @()
+  }
+  $wanted = '^(gnustep-.+|libobjc2|libdispatch)$'
+  $packages = [System.Collections.Generic.List[object]]::new()
+  foreach ($directory in @(Get-ChildItem -LiteralPath $database -Directory -ErrorAction SilentlyContinue)) {
+    $descPath = Join-Path $directory.FullName "desc"
+    if (-not (Test-Path -LiteralPath $descPath -PathType Leaf)) {
+      continue
+    }
+    # desc is "%FIELD%" lines, each followed by its value(s) and a blank line.
+    $fields = @{}
+    $current = $null
+    foreach ($line in @(Get-Content -LiteralPath $descPath)) {
+      if ($line -match '^%([A-Z]+)%$') {
+        $current = $Matches[1]
+      } elseif ($null -ne $current -and -not [string]::IsNullOrWhiteSpace($line) -and -not $fields.ContainsKey($current)) {
+        $fields[$current] = $line.Trim()
+      }
+    }
+    if (-not $fields.ContainsKey("NAME") -or -not $fields.ContainsKey("VERSION")) {
+      continue
+    }
+    $name = $fields["NAME"] -replace '^mingw-w64-clang-(x86_64|aarch64)-', ''
+    if ($name -notmatch $wanted) {
+      continue
+    }
+    $packages.Add([ordered]@{ name = $name; version = $fields["VERSION"] }) | Out-Null
+  }
+  return @($packages | Sort-Object -Property { $_["name"] } -CaseSensitive)
+}
+
+# GNUstep runtime libraries in a package payload that aren't the toolchain's.
+# Every gnustep-base, gnustep-gui, back bundle and libobjc library in the
+# payload must be byte-identical to a copy in the toolchain root the app was
+# built against (the patch layer's copies are in the root too). Catches a
+# payload that picked up a library from an older stage, a cached build or the
+# host MSYS2: after a GNUstep update the old gnustep-base-1_31.dll can sit
+# next to the new gnustep-base-1_32.dll, or an old copy keep the new name.
+# Returns one entry per library: RelativePath, Reason ("not-in-toolchain" or
+# "differs"), Sha256 and ToolchainSha256 (the root's digests, joined).
+function Get-GpPayloadForeignToolchainLibraries {
+  param(
+    [Parameter(Mandatory = $true)][string]$ToolchainRoot,
+    [Parameter(Mandatory = $true)][string]$PayloadRoot,
+    [string[]]$Patterns = @(
+      "gnustep-base-*.dll", "gnustep-gui-*.dll", "libgnustep-back-*.dll", "libobjc*.dll",
+      "libgnustep-base.so*", "libgnustep-gui.so*", "libobjc.so*"
+    )
+  )
+
+  if (-not (Test-Path -LiteralPath $ToolchainRoot -PathType Container) -or -not (Test-Path -LiteralPath $PayloadRoot -PathType Container)) {
+    return @()
+  }
+  $matchesPattern = {
+    param([string]$Name)
+    @($Patterns | Where-Object { $Name -like $_ }).Count -gt 0
+  }
+
+  $toolchainDigests = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.HashSet[string]]]::new([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($file in @(Get-ChildItem -LiteralPath $ToolchainRoot -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    if (-not (& $matchesPattern $file.Name)) {
+      continue
+    }
+    if (-not $toolchainDigests.ContainsKey($file.Name)) {
+      $toolchainDigests[$file.Name] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    }
+    try {
+      $toolchainDigests[$file.Name].Add((Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()) | Out-Null
+    } catch {
+      continue
+    }
+  }
+
+  $payloadFull = [System.IO.Path]::GetFullPath($PayloadRoot).TrimEnd('/', '\')
+  $found = [System.Collections.Generic.List[object]]::new()
+  foreach ($file in @(Get-ChildItem -LiteralPath $payloadFull -Recurse -File -Force -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+    if (-not (& $matchesPattern $file.Name)) {
+      continue
+    }
+    $relative = $file.FullName.Substring($payloadFull.Length).TrimStart('/', '\') -replace '\\', '/'
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    if (-not $toolchainDigests.ContainsKey($file.Name)) {
+      $found.Add([pscustomobject]@{ RelativePath = $relative; Reason = "not-in-toolchain"; Sha256 = $digest; ToolchainSha256 = $null }) | Out-Null
+    } elseif (-not $toolchainDigests[$file.Name].Contains($digest)) {
+      $found.Add([pscustomobject]@{
+        RelativePath = $relative
+        Reason = "differs"
+        Sha256 = $digest
+        ToolchainSha256 = [string]::Join(", ", @($toolchainDigests[$file.Name] | Sort-Object))
+      }) | Out-Null
+    }
+  }
+  return @($found)
+}
+
 function Get-GpGnustepToolchainVersions {
   param(
     [Parameter(Mandatory = $true)]
@@ -3154,7 +3259,9 @@ function Get-GpGnustepToolchainVersions {
       $inventory = Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json
       $sources = @(
         foreach ($component in @($inventory.components)) {
-          if ($component.PSObject.Properties["name"] -and $component.PSObject.Properties["source_revision"]) {
+          # A Windows inventory can say TBD: that's not a revision.
+          if ($component.PSObject.Properties["name"] -and $component.PSObject.Properties["source_revision"] -and
+            ([string]$component.source_revision) -match '^[0-9a-fA-F]{7,}$') {
             [ordered]@{ name = [string]$component.name; revision = [string]$component.source_revision }
           }
         }
@@ -3165,6 +3272,7 @@ function Get-GpGnustepToolchainVersions {
   }
 
   $variantInfo = Get-GpToolchainVariant -Root $rootFull
+  $packages = @(Get-GpToolchainMsys2Packages -Root $rootFull)
   $baseHeaders = ($found["base"] -replace '\\', '/')
   $relativeBase = $baseHeaders.Substring($rootFull.Length).TrimStart('/')
   return [ordered]@{
@@ -3175,6 +3283,10 @@ function Get-GpGnustepToolchainVersions {
     headers = (Split-Path -Parent (Split-Path -Parent $relativeBase)) -replace '\\', '/'
     builtFrom = $(if ($sources.Count -gt 0) { "source" } else { "packages" })
     sources = $sources
+    # MSYS2 package versions (Windows roots). The header version can't tell
+    # MSYS2's own build from gnustep-cli-new's rebuild of the same release;
+    # the package release can (1.31.1-9 vs 1.31.1-10.5).
+    packages = $packages
     variant = $(if ($variantInfo) { $variantInfo.variant } else { "stock" })
     patches = $(if ($variantInfo) { [string[]]$variantInfo.patches } else { [string[]]@() })
   }
@@ -3194,7 +3306,12 @@ function Format-GpGnustepToolchainVersions {
   if ($baseSource) {
     $line += " (built from source; libs-base {0})" -f $baseSource["revision"].Substring(0, [Math]::Min(10, $baseSource["revision"].Length))
   } else {
-    $line += " (packaged release headers)"
+    $basePackage = @($Versions["packages"] | Where-Object { $null -ne $_ -and $_["name"] -eq "gnustep-base" }) | Select-Object -First 1
+    if ($basePackage) {
+      $line += " (MSYS2 package gnustep-base {0})" -f $basePackage["version"]
+    } else {
+      $line += " (packaged release headers)"
+    }
   }
   if ($Versions.Contains("variant") -and $Versions["variant"] -eq "patched") {
     $line += "; patched variant: {0} carried patch(es)" -f @($Versions["patches"]).Count

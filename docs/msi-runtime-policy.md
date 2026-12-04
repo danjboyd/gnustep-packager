@@ -60,6 +60,16 @@ in the package log, or a packaging failure with
 installed app stops with "The code execution cannot proceed because X.dll was
 not found".
 
+When the build ran against a gnustep-cli-new toolchain (`GP_GNUSTEP_CLI_ROOT`,
+which the reusable workflow sets), packaging also checks that every GNUstep
+runtime library in the install tree (`gnustep-base-*.dll`, `gnustep-gui-*.dll`,
+`libgnustep-back-*.dll`, `libobjc*.dll`) is byte-identical to a copy in that
+root. A library the root doesn't have, such as `gnustep-base-1_31.dll` left in
+the stage beside `gnustep-base-1_32.dll` after a GNUstep update, or a copy that
+differs from the root's, is a warning in the package log naming both sha256
+digests. Set `backends.msi.validation.requireToolchainLibraries: true` to
+make it a packaging failure.
+
 Installed-runtime validation audits only the installed payload tree. Standard
 Windows OS imports are classified centrally as system dependencies and are not
 expected to be bundled under `runtime/`.
