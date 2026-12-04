@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.1.17
+
+### Upgrading
+Change `@v0.1.16` to `@v0.1.17` in your `uses:` lines. Nothing else has to
+change: the default toolchain stays gnustep-cli-new v0.1.8, stock. To show your
+app's icon in catalogs such as App Library, upload the new
+`<artifact-base>.icon.png` with your release assets (the
+`package-release-with-updates.yml` example already does), and give it a PNG of
+256x256 or larger (`package.icon`, or your AppImage/MSI PNG icon).
+
 ### Added
 - App icons and summaries for catalogs (App Library). MSI and AppImage
   packaging copy the app's PNG icon beside the artifact as
