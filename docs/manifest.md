@@ -382,7 +382,10 @@ Current backends:
 ### `backends.msi`
 Important fields:
 - `upgradeCode`
-- `installScope`
+- `installScope` (`perUser` or `perMachine`). A `perUser` MSI refuses a new
+  install run with `ALLUSERS=1`, which would put its shortcut in the all-users
+  Start menu while the app stays in one user's LocalAppData; build a
+  `perMachine` MSI for machine-wide installs.
 - `productName`
 - `shortcutName`
 - `installDirectoryName`
