@@ -64,6 +64,11 @@
         "description": {
           "type": "string"
         },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The app's PNG icon, relative to the stage root, 256x256 or larger. Copied beside each MSI and AppImage as <artifact-base>.icon.png and linked from the update feed's package.icon. Without it, a PNG backends.appimage.iconRelativePath (or backends.msi.iconRelativePath) is used."
+        },
         "homepage": {
           "type": "string"
         },

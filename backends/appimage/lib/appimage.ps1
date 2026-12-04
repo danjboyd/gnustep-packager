@@ -2591,10 +2591,15 @@ function Invoke-GpAppImagePackage {
   $toolPath = Ensure-GpAppImageTool -Config $config -WorkPaths $workPaths -LogPath $LogPath
   $artifacts = Build-GpAppImageArtifact -Config $config -WorkPaths $workPaths -ToolPath $toolPath -LogPath $LogPath
   $themeSidecarPath = Write-GpAppImageThemeSidecar -Config $config -AppDir $appDir -ArtifactPath $artifacts.ArtifactPath -LogPath $LogPath
+  $iconSidecar = Write-GpPackageIconSidecar -Context $Context -ArtifactPath $artifacts.ArtifactPath
+  if ($null -ne $iconSidecar) {
+    Write-GpAppImageLogLine -LogPath $LogPath -Message ("Wrote app icon sidecar: {0} ({1}x{2}, from {3})" -f $iconSidecar.Path, $iconSidecar.Width, $iconSidecar.Height, $iconSidecar.SourceField)
+    if ($iconSidecar.Warning) { Write-GpAppImageLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $iconSidecar.Warning) }
+  }
   $updateFeedPath = $null
   $updateAssetEntry = New-GpAppImageUpdateAssetEntry -Context $Context -Config $config -Artifacts $artifacts
   if ($null -ne $updateAssetEntry) {
-    $updateFeedPath = Write-GpUpdateFeedDocument -Context $Context -Backend "appimage" -ArtifactPath $artifacts.ArtifactPath -Assets @($updateAssetEntry)
+    $updateFeedPath = Write-GpUpdateFeedDocument -Context $Context -Backend "appimage" -ArtifactPath $artifacts.ArtifactPath -Assets @($updateAssetEntry) -Icon $iconSidecar
     if (-not [string]::IsNullOrWhiteSpace($updateFeedPath)) {
       Write-GpAppImageLogLine -LogPath $LogPath -Message ("Wrote update feed sidecar: {0}" -f $updateFeedPath)
     }

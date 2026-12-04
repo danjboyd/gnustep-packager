@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+- App icons and summaries for catalogs (App Library). MSI and AppImage
+  packaging copy the app's PNG icon beside the artifact as
+  `<artifact-base>.icon.png`: the new optional `package.icon`, else a PNG
+  `backends.appimage.iconRelativePath` or `backends.msi.iconRelativePath`.
+  Packaging warns below 256x256 and fails on a `package.icon` that's missing or
+  not a PNG. The update feed's `package` gains `icon {name, url, sha256, width,
+  height}` and `summary` (from `package.summary`). Both are additive in
+  formatVersion 1; the updater ignores them. Publish the `.icon.png` with the
+  release; [docs/update-feed-contract.md](docs/update-feed-contract.md#catalog-fields-packagesummary-and-packageicon).
+
 ## v0.1.16
 
 ### Upgrading

@@ -43,6 +43,15 @@ Important fields:
 - `version`
 - `manufacturer`
 
+Optional catalog fields:
+- `summary`: one line about the app. AppImage metadata uses it, and the update
+  feed carries it.
+- `icon`: the app's PNG icon, relative to the stage root, 256x256 or larger.
+  It's copied beside each MSI and AppImage as `<artifact-base>.icon.png` and
+  linked from the update feed's `package.icon`. Without it, a PNG
+  `backends.appimage.iconRelativePath` (or `backends.msi.iconRelativePath`) is
+  used. See [update-feed-contract.md](update-feed-contract.md#catalog-fields-packagesummary-and-packageicon).
+
 ## `pipeline`
 Commands that run in the consumer repo.
 

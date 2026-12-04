@@ -3825,6 +3825,107 @@ function Write-GpUpdateRuntimeConfig {
   return $configPath
 }
 
+function Get-GpPngDimensions {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  # A PNG starts with an 8-byte signature, then the IHDR chunk: width and height
+  # are big-endian 32-bit values at bytes 16 and 20.
+  $bytes = [byte[]]::new(24)
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    if ($stream.Read($bytes, 0, 24) -lt 24) { return $null }
+  } finally {
+    $stream.Dispose()
+  }
+  $signature = @(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+  for ($i = 0; $i -lt 8; $i++) {
+    if ($bytes[$i] -ne $signature[$i]) { return $null }
+  }
+  if ([System.Text.Encoding]::ASCII.GetString($bytes, 12, 4) -ne "IHDR") { return $null }
+  $width = ([int64]$bytes[16] -shl 24) -bor ([int64]$bytes[17] -shl 16) -bor ([int64]$bytes[18] -shl 8) -bor [int64]$bytes[19]
+  $height = ([int64]$bytes[20] -shl 24) -bor ([int64]$bytes[21] -shl 16) -bor ([int64]$bytes[22] -shl 8) -bor [int64]$bytes[23]
+  return [pscustomobject]@{ Width = [int]$width; Height = [int]$height }
+}
+
+function Get-GpPackageIconSource {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Context
+  )
+
+  # The app's PNG icon, for catalogs and download pages: package.icon if set,
+  # else the AppImage icon, else the MSI icon when it is a PNG (an MSI icon is
+  # normally an .ico, which isn't used). Paths are relative to the stage root.
+  $manifest = $Context.Manifest
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $package = $manifest["package"]
+  if (($package -is [System.Collections.IDictionary]) -and $package.Contains("icon") -and ($package["icon"] -is [string]) -and -not [string]::IsNullOrWhiteSpace($package["icon"])) {
+    $candidates.Add([pscustomobject]@{ Field = "package.icon"; RelativePath = [string]$package["icon"]; Explicit = $true }) | Out-Null
+  }
+  if ($manifest.Contains("backends") -and ($manifest["backends"] -is [System.Collections.IDictionary])) {
+    foreach ($backendName in @("appimage", "msi")) {
+      $backend = $manifest["backends"][$backendName]
+      if (($backend -is [System.Collections.IDictionary]) -and $backend.Contains("iconRelativePath") -and ($backend["iconRelativePath"] -is [string]) -and -not [string]::IsNullOrWhiteSpace($backend["iconRelativePath"])) {
+        $candidates.Add([pscustomobject]@{ Field = ("backends.{0}.iconRelativePath" -f $backendName); RelativePath = [string]$backend["iconRelativePath"]; Explicit = $false }) | Out-Null
+      }
+    }
+  }
+
+  $stageRoot = Resolve-GpManifestPath -Context $Context -RelativePath ([string]$manifest["payload"]["stageRoot"])
+  foreach ($candidate in $candidates) {
+    $path = Join-Path $stageRoot $candidate.RelativePath
+    $isPng = [System.IO.Path]::GetExtension($candidate.RelativePath).ToLowerInvariant() -eq ".png"
+    if (-not $isPng) {
+      if ($candidate.Explicit) { throw "package.icon must name a staged .png file: $($candidate.RelativePath)" }
+      continue
+    }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+      if ($candidate.Explicit) { throw "package.icon was not found in the stage: $path" }
+      continue
+    }
+    $size = Get-GpPngDimensions -Path $path
+    if ($null -eq $size) {
+      if ($candidate.Explicit) { throw "package.icon is not a PNG file: $path" }
+      continue
+    }
+    return [pscustomobject]@{ Field = $candidate.Field; Path = $path; Width = $size.Width; Height = $size.Height }
+  }
+  return $null
+}
+
+function Write-GpPackageIconSidecar {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Context,
+    [Parameter(Mandatory = $true)]
+    [string]$ArtifactPath
+  )
+
+  $source = Get-GpPackageIconSource -Context $Context
+  if ($null -eq $source) {
+    return $null
+  }
+  $iconPath = Get-GpArtifactSidecarPath -ArtifactPath $ArtifactPath -Suffix "icon.png"
+  Copy-Item -LiteralPath $source.Path -Destination $iconPath -Force
+  $warning = $null
+  if ([Math]::Min($source.Width, $source.Height) -lt 256) {
+    $warning = ("The app icon ({0}) is {1}x{2}; download pages show it best at 256x256 or larger." -f $source.Field, $source.Width, $source.Height)
+    Write-Warning $warning
+  }
+  return [pscustomobject]@{
+    Path = $iconPath
+    Name = [System.IO.Path]::GetFileName($iconPath)
+    Sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $iconPath).Hash.ToLowerInvariant()
+    Width = $source.Width
+    Height = $source.Height
+    SourceField = $source.Field
+    Warning = $warning
+  }
+}
+
 function New-GpUpdateFeedDocument {
   param(
     [Parameter(Mandatory = $true)]
@@ -3832,7 +3933,9 @@ function New-GpUpdateFeedDocument {
     [Parameter(Mandatory = $true)]
     [string]$Backend,
     [Parameter(Mandatory = $true)]
-    [object[]]$Assets
+    [object[]]$Assets,
+    # From Write-GpPackageIconSidecar; adds package.icon.
+    [psobject]$Icon
   )
 
   $settings = Get-GpUpdateSettings -Context $Context -Backend $Backend
@@ -3841,7 +3944,7 @@ function New-GpUpdateFeedDocument {
   }
 
   $package = $Context.Manifest["package"]
-  return [ordered]@{
+  $document = [ordered]@{
     formatVersion = 1
     provider = $settings.Provider
     generatedAt = (Get-Date).ToString("o")
@@ -3869,6 +3972,21 @@ function New-GpUpdateFeedDocument {
       }
     )
   }
+  # Additive within formatVersion 1: catalogs and download pages read these;
+  # the updater ignores them.
+  if ($package.Contains("summary") -and ($package["summary"] -is [string]) -and -not [string]::IsNullOrWhiteSpace($package["summary"])) {
+    $document["package"]["summary"] = [string]$package["summary"]
+  }
+  if ($null -ne $Icon) {
+    $document["package"]["icon"] = [ordered]@{
+      name = $Icon.Name
+      url = Get-GpGitHubReleaseAssetUrl -UpdateSettings $settings -AssetName $Icon.Name
+      sha256 = $Icon.Sha256
+      width = $Icon.Width
+      height = $Icon.Height
+    }
+  }
+  return $document
 }
 
 function Write-GpUpdateFeedDocument {
@@ -3880,10 +3998,11 @@ function Write-GpUpdateFeedDocument {
     [Parameter(Mandatory = $true)]
     [string]$ArtifactPath,
     [Parameter(Mandatory = $true)]
-    [object[]]$Assets
+    [object[]]$Assets,
+    [psobject]$Icon
   )
 
-  $document = New-GpUpdateFeedDocument -Context $Context -Backend $Backend -Assets $Assets
+  $document = New-GpUpdateFeedDocument -Context $Context -Backend $Backend -Assets $Assets -Icon $Icon
   if ($null -eq $document) {
     return $null
   }

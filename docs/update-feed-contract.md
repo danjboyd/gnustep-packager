@@ -176,6 +176,33 @@ Current format:
 }
 ```
 
+### Catalog fields: `package.summary` and `package.icon`
+
+Two optional fields in `package` are for catalogs and download pages, such as
+App Library. The updater ignores them, and they don't change `formatVersion`.
+
+- `summary`: the manifest's `package.summary`, when it sets one.
+- `icon`: the app's PNG icon. Packaging copies it beside each MSI and AppImage
+  as `<artifact-base>.icon.png`, and the feed links it:
+
+  ```json
+  "icon": {
+    "name": "SampleApp-1.2.3-win64.icon.png",
+    "url": "https://github.com/example-org/sample-app/releases/download/v1.2.3/SampleApp-1.2.3-win64.icon.png",
+    "sha256": "def456...",
+    "width": 512,
+    "height": 512
+  }
+  ```
+
+  The icon is `package.icon` (a stage-relative PNG) if the manifest sets it.
+  Otherwise it's `backends.appimage.iconRelativePath`, then
+  `backends.msi.iconRelativePath`, whichever is a PNG; an MSI's `.ico` isn't
+  used. Packaging warns when the icon is smaller than 256x256. Publish the
+  `.icon.png` with the release assets, or `url` won't resolve.
+  `package-release-with-updates.yml` copies every package output except
+  `.metadata.json` and `.diagnostics.txt`, so it already does.
+
 Each asset must have `edSignature`: the base64 Ed25519 signature of the asset
 file's bytes, made with the private half of `updates.publicEDKey` (Sparkle's
 `sign_update` makes the same signature). gnustep-packager doesn't sign: the
