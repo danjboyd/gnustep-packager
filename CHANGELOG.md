@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.1.18
+
+### Upgrading
+Change `@v0.1.17` to `@v0.1.18` in your `uses:` lines. Nothing else has to
+change. If a `perUser` MSI of yours was already installed with `ALLUSERS=1`,
+that copy sits in the per-machine context, so a new per-user install won't
+replace it: remove it from an elevated prompt with `msiexec /x {ProductCode}`,
+which also removes the shared Start menu shortcut.
+
 ### Fixed
 - A `perUser` MSI refuses a new install run with `ALLUSERS=1`. Before, it
   installed into the running user's LocalAppData and HKCU but put the shortcut
