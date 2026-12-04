@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+- MSI packaging checks the GNUstep runtime libraries in the install tree
+  against the gnustep-cli-new toolchain the app was built with
+  (`GP_GNUSTEP_CLI_ROOT`). A `gnustep-base`, `gnustep-gui`, back bundle or
+  `libobjc` library that the root doesn't have, or that differs from the
+  root's copy, is a warning, for example a `gnustep-base-1_31.dll` left beside
+  `gnustep-base-1_32.dll` after MSYS2's GNUstep 1.32/0.33 update. Set
+  `backends.msi.validation.requireToolchainLibraries: true` to fail instead.
+- Provenance (`gnustepVersions.packages`) records the MSYS2 GNUstep package
+  versions from a Windows root's pacman database, so an MSI says which build
+  of a release it shipped (MSYS2's `1.31.1-9` or gnustep-cli-new's
+  `1.31.1-10.5`). A Windows component inventory that says `TBD` no longer
+  counts as built from source.
+
 ## v0.1.17
 
 ### Upgrading

@@ -396,6 +396,9 @@ Important fields:
 - `ignoredRuntimeDependencies`
 - `validation.maxArtifactBytes`
 - `validation.requireLoaderSearchPath`
+- `validation.requireToolchainLibraries`: fail packaging when a GNUstep
+  runtime library in the install tree isn't the toolchain's (default: warn);
+  see [msi-runtime-policy.md](msi-runtime-policy.md#dependency-closure)
 - `wix.version`
 - `wix.downloadUrl`
 - `wix.toolRoot`
