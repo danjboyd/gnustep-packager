@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- A `perUser` MSI refuses a new install run with `ALLUSERS=1`. Before, it
+  installed into the running user's LocalAppData and HKCU but put the shortcut
+  in the all-users Start menu, pointing into that one profile. Repair, upgrade
+  launched without `ALLUSERS=1`, and uninstall of an existing install still work.
+
 ## v0.1.17
 
 ### Upgrading

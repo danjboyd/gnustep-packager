@@ -1975,6 +1975,30 @@ function Get-GpMsiStopRuntimeDaemonsXml {
 
 # The icon Settings > Apps > Installed apps (and Programs and Features) shows for the product:
 # the launcher's .ico, embedded in the MSI and named by ARPPRODUCTICON. No icon, no element.
+function Get-GpMsiInstallScopeGuardXml {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Config
+  )
+
+  if ($Config.InstallScope -ne "perUser") {
+    return ""
+  }
+
+  # A perUser package still honours ALLUSERS=1 from the command line. The
+  # install folder (LocalAppDataFolder) and the HKCU keys stay with the user
+  # who runs it, but ProgramMenuFolder becomes the all-users Start menu, so
+  # every user gets a shortcut into that one user's profile. Refuse it.
+  # Installed keeps repair and uninstall of an existing install working.
+  # The message is formatted text, so brackets in the name are made literal.
+  $productName = Escape-GpXmlText -Value (ConvertTo-GpMsiFormattedLiteral -Value ([string]$Config.ProductName))
+  return (@(
+    ('    <Condition Message="{0} installs for the current user only. Run the installer without ALLUSERS=1.">' -f $productName),
+    '      <![CDATA[Installed OR NOT (ALLUSERS = 1)]]>',
+    '    </Condition>'
+  ) -join "`r`n")
+}
+
 function Get-GpMsiProductIconXml {
   param(
     [AllowNull()]
@@ -2141,6 +2165,7 @@ function Write-GpMsiSources {
     "__OPEN_WITH_REGISTRATION__" = $openWith.RegistrationXml
     "__OPEN_WITH_COMPONENT_REF__" = $openWith.ComponentRefXml
     "__PRODUCT_ICON__" = $productIconXml
+    "__INSTALL_SCOPE_GUARD__" = Get-GpMsiInstallScopeGuardXml -Config $Config
   }
 
   $productContent = Render-GpMsiTemplateText -TemplatePath $Config.ProductTemplatePath -Tokens $tokens
