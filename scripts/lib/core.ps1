@@ -2905,6 +2905,47 @@ function Get-GpPayloadProvenanceFiles {
 # prefix (gnustep-toolchain-provenance.json), and optionally the lock it was
 # built from. GP_TOOLCHAIN_PROVENANCE overrides toolchain.provenanceFile, so
 # CI can point at its cached prefix. $null without a toolchain section.
+# The URL schemes the app opens (integrations.urlSchemes), lower-cased and
+# without duplicates. Throws for a scheme an app must not claim: on Windows it
+# becomes a key under Software\Classes, where the name of a web scheme or a
+# shell class would replace that handler. One letter would read as a drive.
+function Get-GpUrlSchemes {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowNull()]
+    [System.Collections.IDictionary]$Manifest
+  )
+
+  $reserved = @(
+    "about", "blob", "data", "file", "ftp", "ftps", "http", "https", "javascript", "ldap", "ldaps", "mailto",
+    "ms-settings", "news", "search", "search-ms", "sftp", "shell", "sms", "ssh", "tel", "urn", "vbscript", "ws", "wss",
+    "allfilesystemobjects", "appid", "applications", "batfile", "clsid", "cmdfile", "comfile", "directory", "drive",
+    "exefile", "folder", "interface", "lnkfile", "mime", "protocols", "regfile", "systemfileassociations", "typelib", "unknown"
+  )
+  $result = [System.Collections.Generic.List[psobject]]::new()
+  if ($null -eq $Manifest -or -not $Manifest.Contains("integrations") -or $null -eq $Manifest["integrations"] -or -not $Manifest["integrations"].Contains("urlSchemes")) {
+    return @()
+  }
+  $seen = [System.Collections.Generic.HashSet[string]]::new()
+  foreach ($entry in @($Manifest["integrations"]["urlSchemes"])) {
+    if ($null -eq $entry) { continue }
+    $scheme = ([string]$entry["scheme"]).Trim().ToLowerInvariant()
+    if ($scheme -notmatch '\A[a-z][a-z0-9+.-]+\z') {
+      throw "integrations.urlSchemes: '$scheme' is not a URL scheme. Use two or more letters, digits, '+', '.' or '-', starting with a letter, without '://'."
+    }
+    if ($reserved -contains $scheme) {
+      throw "integrations.urlSchemes: '$scheme' belongs to the system or to web browsers. Use a scheme of the app's own, such as myapp."
+    }
+    if ($seen.Add($scheme)) {
+      $result.Add([pscustomobject]@{
+        Scheme = $scheme
+        Description = $(if ($entry.Contains("description")) { ([string]$entry["description"]).Trim() } else { "" })
+      }) | Out-Null
+    }
+  }
+  return @($result.ToArray())
+}
+
 function Get-GpToolchainSettings {
   param(
     [Parameter(Mandatory = $true)]

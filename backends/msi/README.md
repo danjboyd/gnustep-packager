@@ -49,6 +49,8 @@ The backend now implements:
   installer never writes an extension's default handler or the user's choice,
   so it doesn't take over files another app opens. MIME entries are
   AppImage-only.
+- URL scheme registration for `integrations.urlSchemes`: `Software\Classes\<scheme>`
+  (HKCU for `perUser`, HKLM for `perMachine`) starts the launcher with the URL
 - relative path arguments resolved against the caller's directory: the
   launcher starts the app in `launch.workingDirectory`, so before that it makes
   an argument absolute when it exists in the directory the launcher was started

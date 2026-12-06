@@ -359,6 +359,15 @@ Examples:
 - shortcut names
 - menu categories
 - file associations
+- URL schemes: `urlSchemes: [{"scheme": "myapp", "description": "MyApp link"}]`
+  makes the app open `myapp:` links. The app gets the whole URL as a launch
+  argument. Any web page or program can send one, so treat it as untrusted
+  input. Schemes of the system or of browsers (`http`, `file`, `mailto`) are
+  refused. The MSI registers the scheme for its install scope, replacing
+  another app's registration of the same scheme, and uninstall removes it. The
+  AppImage declares it in its desktop entry, which takes effect once the
+  AppImage is integrated into the desktop. DMGs and the portable ZIP don't
+  register schemes.
 
 ## `compliance`
 Optional runtime notice metadata for packaged payload contents.

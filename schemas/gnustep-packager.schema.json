@@ -773,6 +773,25 @@
             "minLength": 1
           }
         },
+        "urlSchemes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scheme"
+            ],
+            "properties": {
+              "scheme": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]+$"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "fileAssociations": {
           "type": "array",
           "items": {
