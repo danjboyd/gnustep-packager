@@ -361,7 +361,10 @@ Examples:
 - file associations
 - URL schemes: `urlSchemes: [{"scheme": "myapp", "description": "MyApp link"}]`
   makes the app open `myapp:` links. The app gets the whole URL as a launch
-  argument. Any web page or program can send one, so treat it as untrusted
+  argument, which gnustep-gui treats as a file to open: the app's delegate must
+  implement `application:openFiles:` or `application:openFile:` and recognise
+  the URL there, or the app starts with an error alert (the URL isn't a file).
+  Any web page or program can send one, so treat it as untrusted
   input. Schemes of the system or of browsers (`http`, `file`, `mailto`) are
   refused. The MSI registers the scheme for its install scope, replacing
   another app's registration of the same scheme, and uninstall removes it. The
