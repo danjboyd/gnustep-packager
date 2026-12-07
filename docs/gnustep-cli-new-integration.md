@@ -89,7 +89,7 @@ in `state/cli-state.json`.
 ```yaml
 jobs:
   msi:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: package.manifest.json
       backend: msi
@@ -130,7 +130,7 @@ switching, and the X11 window-type, shadow and rounded-corner series.
 ```yaml
 jobs:
   appimage:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: package.manifest.json
       backend: appimage
