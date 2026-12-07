@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.1.19
+
+### Upgrading
+Change `@v0.1.18` to `@v0.1.19` in your `uses:` lines. Nothing else has to
+change. To save Actions storage, also set `upload-logs: failure` and a short
+`log-retention-days`, such as 3.
+
 ### Added
 - Reusable workflow inputs `upload-logs` (`always`, `failure` or `never`) and
   `log-retention-days`, to keep the log and validation artifacts from filling
