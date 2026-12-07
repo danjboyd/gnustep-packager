@@ -290,6 +290,9 @@ jobs:
       notary_app_password: ${{ secrets.NOTARY_APP_PASSWORD }}
 ```
 
+To run AppImage jobs on your own machine, see
+[self-hosted-runners.md](self-hosted-runners.md).
+
 Advanced self-hosted AppImage example:
 
 ```yaml

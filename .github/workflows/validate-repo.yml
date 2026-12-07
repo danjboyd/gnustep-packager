@@ -201,6 +201,19 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # The self-hosted Linux runner image (runners/linux): builds it and packages
+  # the sample in it. Registers no runner.
+  linux-runner-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ["ubuntu:24.04", "debian:trixie"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./runners/linux/check.sh '${{ matrix.base }}'
+
   linux-arm64-validation:
     # aarch64 AppImages build on an aarch64 host: appimagetool and its runtime
     # run only on their own architecture (#109).

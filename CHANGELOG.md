@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- `runners/linux`: a self-hosted GitHub Actions runner for AppImage jobs in
+  private repositories, one fresh container per job. See
+  `docs/self-hosted-runners.md`.
+
 ## v0.1.19
 
 ### Upgrading
