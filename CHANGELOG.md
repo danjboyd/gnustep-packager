@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Reusable workflow inputs `upload-logs` (`always`, `failure` or `never`) and
+  `log-retention-days`, to keep the log and validation artifacts from filling
+  Actions storage. The defaults change nothing.
+
 ### Fixed
 - The AppImage smoke launch no longer leaves the extracted app in the log
   folder. It made the `-logs` artifact as big as the app (77 MB for one app).

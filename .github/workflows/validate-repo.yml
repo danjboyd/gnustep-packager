@@ -473,3 +473,6 @@ jobs:
       appimage-clean-smoke-image: ubuntu:24.04
       artifact-name: sample-linux-reusable
       artifact-retention-days: 7
+      # Also covers the quiet case: a passing run uploads only its packages.
+      upload-logs: failure
+      log-retention-days: 3

@@ -135,6 +135,17 @@ on:
         required: false
         type: number
         default: 7
+      # When to upload the -logs, -gnustep-cli-new and -validation artifacts:
+      # always, failure (only when the job failed or was cancelled) or never.
+      upload-logs:
+        required: false
+        type: string
+        default: always
+      # Days to keep those three artifacts. 0 uses artifact-retention-days.
+      log-retention-days:
+        required: false
+        type: number
+        default: 0
       sign-artifacts:
         required: false
         type: boolean
@@ -981,28 +992,28 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Logs
-        if: ${{ always() && inputs.upload-artifacts }}
+        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-logs
           path: ${{ steps.manifest.outputs.log_root }}
-          retention-days: ${{ inputs.artifact-retention-days }}
+          retention-days: ${{ inputs.log-retention-days || inputs.artifact-retention-days }}
           if-no-files-found: warn
 
       - name: Upload gnustep-cli-new Diagnostics
-        if: ${{ always() && inputs.upload-artifacts && inputs.backend != 'dmg' }}
+        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) && inputs.backend != 'dmg' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-gnustep-cli-new
           path: ${{ steps.manifest.outputs.log_root }}/gnustep-cli-new
-          retention-days: ${{ inputs.artifact-retention-days }}
+          retention-days: ${{ inputs.log-retention-days || inputs.artifact-retention-days }}
           if-no-files-found: warn
 
       - name: Upload Validation Output
-        if: ${{ always() && inputs.upload-artifacts }}
+        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-validation
           path: ${{ steps.manifest.outputs.validation_root }}
-          retention-days: ${{ inputs.artifact-retention-days }}
+          retention-days: ${{ inputs.log-retention-days || inputs.artifact-retention-days }}
           if-no-files-found: warn
