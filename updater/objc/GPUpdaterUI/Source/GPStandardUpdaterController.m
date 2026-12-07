@@ -71,7 +71,7 @@ static BOOL GPUpdaterUIWriteJSONObject(NSDictionary *dictionary, NSString *path)
     [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
   }
 
-  return [data writeToFile:path atomically:YES];
+  return GPUpdaterWritePrivateData(data, path);
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)

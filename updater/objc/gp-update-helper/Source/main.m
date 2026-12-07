@@ -560,12 +560,13 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
     "  rm -f \"$backup\" \"$downloaded\"\n"
     "fi\n"
     "state completed 'The AppImage update was applied.'\n"
+    "rm -f \"$0\" \"${state%/*}/update-plan.json\"\n"
     "nohup \"$current\" \"$@\" >/dev/null 2>&1 </dev/null &\n"
     "exit 0\n"];
 
   NSString *scriptPath = [workingRoot stringByAppendingPathComponent:@"apply-appimage.sh"];
   [[NSFileManager defaultManager] createDirectoryAtPath:workingRoot withIntermediateDirectories:YES attributes:nil error:NULL];
-  if (![[script dataUsingEncoding:NSUTF8StringEncoding] writeToFile:scriptPath atomically:YES]) {
+  if (!GPUpdaterWritePrivateData([script dataUsingEncoding:NSUTF8StringEncoding], scriptPath)) {
     return nil;
   }
   return scriptPath;
@@ -641,7 +642,7 @@ static NSString *GPHelperWriteMSIApplyScript(NSString *statePath,
     "exit /b 1\r\n"];
 
   NSString *scriptPath = [[statePath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"apply-msi.cmd"];
-  if (![[script dataUsingEncoding:NSUTF8StringEncoding] writeToFile:scriptPath atomically:YES]) {
+  if (!GPUpdaterWritePrivateData([script dataUsingEncoding:NSUTF8StringEncoding], scriptPath)) {
     return nil;
   }
   return scriptPath;

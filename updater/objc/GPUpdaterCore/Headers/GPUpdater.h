@@ -4,6 +4,8 @@
 // argv[0] is excluded. Invalid or oversized vectors are refused without logging.
 BOOL GPUpdaterCaptureLaunchArguments(int argc, const char *const *argv);
 NSArray *GPUpdaterLaunchArguments(void);
+// Linux: atomic replacement through a mode-0600 temporary file.
+BOOL GPUpdaterWritePrivateData(NSData *data, NSString *path);
 BOOL GPUpdaterRelaunchArgumentsAreValid(NSArray *arguments);
 
 typedef NS_ENUM(NSInteger, GPUpdateCheckStatus) {

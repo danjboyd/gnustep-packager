@@ -13,6 +13,17 @@ int main(int argc, const char **argv) {
       && !GPUpdaterRelaunchArgumentsAreValid(@[@"nul\0inside"]);
     [pool drain]; return ok ? 0 : 3;
   }
+  if ([mode isEqual:@"fallback"]) {
+    if (!GPUpdaterCaptureLaunchArguments(argc - 1, argv + 1))
+      fprintf(stderr, "Launch arguments could not be captured; update relaunch will use no arguments.\n");
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"execution": @{@"relaunchArguments": GPUpdaterLaunchArguments()}} options:0 error:NULL];
+    fwrite([data bytes], 1, [data length], stdout);
+    [pool drain]; return 0;
+  }
+  if ([mode isEqual:@"private"]) {
+    BOOL ok = GPUpdaterWritePrivateData([@"secret" dataUsingEncoding:NSUTF8StringEncoding], [NSString stringWithUTF8String:argv[2]]);
+    [pool drain]; return ok ? 0 : 3;
+  }
   int offset = [mode isEqual:@"script"] ? 4 : 1;
   if (argc <= offset || !GPUpdaterCaptureLaunchArguments(argc - offset, argv + offset)) return 2;
   if ([mode isEqual:@"script"]) {
