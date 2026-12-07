@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Reusable workflow inputs `upload-logs` (`always`, `failure` or `never`) and
+  `log-retention-days`, to keep the log and validation artifacts from filling
+  Actions storage. The defaults change nothing.
+
 ## v0.1.18
 
 ### Upgrading
