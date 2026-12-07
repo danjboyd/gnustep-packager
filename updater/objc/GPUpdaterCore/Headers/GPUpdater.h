@@ -1,5 +1,11 @@
 #import <Foundation/Foundation.h>
 
+// Call once in main, before GNUstep processes command-line defaults.
+// argv[0] is excluded. Invalid or oversized vectors are refused without logging.
+BOOL GPUpdaterCaptureLaunchArguments(int argc, const char *const *argv);
+NSArray *GPUpdaterLaunchArguments(void);
+BOOL GPUpdaterRelaunchArgumentsAreValid(NSArray *arguments);
+
 typedef NS_ENUM(NSInteger, GPUpdateCheckStatus) {
   GPUpdateCheckStatusUpToDate = 0,
   GPUpdateCheckStatusUpdateAvailable = 1,

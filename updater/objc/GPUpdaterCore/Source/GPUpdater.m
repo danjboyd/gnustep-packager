@@ -1,5 +1,42 @@
 #import "GPUpdater.h"
 #import "GPUpdaterDownload.h"
+#include <string.h>
+
+// Captured only on the startup thread, then immutable for the process lifetime.
+static NSArray *GPLaunchArguments;
+
+BOOL GPUpdaterRelaunchArgumentsAreValid(NSArray *arguments) {
+  if (![arguments isKindOfClass:[NSArray class]] || [arguments count] > 128) return NO;
+  NSUInteger total = 0;
+  for (id argument in arguments) {
+    if (![argument isKindOfClass:[NSString class]]) return NO;
+    NSData *bytes = [argument dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes == nil || [bytes length] > 32768 ||
+        memchr([bytes bytes], 0, [bytes length]) != NULL) return NO;
+    total += [bytes length] + 1;
+    if (total > 65536) return NO;
+  }
+  return YES;
+}
+
+BOOL GPUpdaterCaptureLaunchArguments(int argc, const char *const *argv) {
+  if (GPLaunchArguments != nil || argc < 1 || argc > 129 || argv == NULL || argv[0] == NULL) return NO;
+  NSMutableArray *arguments = [NSMutableArray array];
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i] == NULL || strlen(argv[i]) > 32768) return NO;
+    NSString *argument = [NSString stringWithUTF8String:argv[i]];
+    if (argument == nil) return NO;
+    [arguments addObject:argument];
+  }
+  if (!GPUpdaterRelaunchArgumentsAreValid(arguments)) return NO;
+  GPLaunchArguments = [arguments copy];
+  return YES;
+}
+
+NSArray *GPUpdaterLaunchArguments(void) {
+  // Consumers not yet adopting startup capture keep the historical empty vector.
+  return GPLaunchArguments ?: [NSArray array];
+}
 
 static NSString * const GPUpdaterErrorDomain = @"GPUpdaterErrorDomain";
 static NSString * const GPUpdaterRuntimeConfigRelativePath = @"metadata/updates/gnustep-packager-update.json";

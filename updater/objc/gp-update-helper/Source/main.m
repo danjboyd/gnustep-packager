@@ -498,7 +498,9 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
                                                   NSString *currentAppImagePath,
                                                   NSString *downloadedPath,
                                                   NSString *toolPath,
-                                                  NSString *statePath) {
+                                                  NSString *statePath,
+                                                  NSArray *relaunchArguments) {
+  if (!GPUpdaterRelaunchArgumentsAreValid(relaunchArguments)) return nil;
   NSMutableString *script = [NSMutableString string];
   [script appendString:@"#!/bin/sh\n"
     "# Written by gp-update-helper; run as: sh apply-appimage.sh <app pid>\n"
@@ -508,12 +510,16 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
   [script appendFormat:@"tool=%@\n", GPHelperShellQuote(toolPath != nil ? toolPath : @"")];
   [script appendFormat:@"state=%@\n", GPHelperShellQuote(statePath)];
   [script appendFormat:@"mode=%@\n", GPHelperShellQuote(mode)];
+  [script appendString:@"pid=\"$1\"\nset --"];
+  for (NSString *argument in relaunchArguments) {
+    [script appendFormat:@" %@", GPHelperShellQuote(argument)];
+  }
+  [script appendString:@"\n"];
   [script appendString:
     @"exec >>\"${state%/*}/apply-appimage.log\" 2>&1\n"
     "state() {\n"
     "  printf '{\"formatVersion\": 1, \"status\": \"%s\", \"message\": \"%s\"}\\n' \"$1\" \"$2\" >\"$state.tmp\" && mv \"$state.tmp\" \"$state\"\n"
     "}\n"
-    "pid=\"$1\"\n"
     "waited=0\n"
     "while [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; do\n"
     "  if [ \"$waited\" -ge 240 ]; then\n"
@@ -554,7 +560,7 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
     "  rm -f \"$backup\" \"$downloaded\"\n"
     "fi\n"
     "state completed 'The AppImage update was applied.'\n"
-    "nohup \"$current\" >/dev/null 2>&1 </dev/null &\n"
+    "nohup \"$current\" \"$@\" >/dev/null 2>&1 </dev/null &\n"
     "exit 0\n"];
 
   NSString *scriptPath = [workingRoot stringByAppendingPathComponent:@"apply-appimage.sh"];
@@ -749,6 +755,11 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   NSString *channel = GPHelperStringValue([package objectForKey:@"channel"]);
   NSString *workingRoot = GPHelperStringValue([execution objectForKey:@"workingRoot"]);
   NSString *currentAppImagePath = GPHelperStringValue([linuxInfo objectForKey:@"currentAppImagePath"]);
+  NSArray *relaunchArguments = [execution objectForKey:@"relaunchArguments"] ?: [NSArray array];
+  if (!GPUpdaterRelaunchArgumentsAreValid(relaunchArguments)) {
+    GPHelperUpdateState(statePath, GPHelperStatusFailed, @"Invalid relaunch arguments.", nil, nil, nil, nil);
+    return 1;
+  }
   NSString *downloadRoot = [workingRoot stringByAppendingPathComponent:@"downloads"];
   NSString *downloadedPath = [downloadRoot stringByAppendingPathComponent:assetName];
 
@@ -863,10 +874,12 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
       nil
     ];
 #if !defined(_WIN32)
-    NSString *scriptPath = GPHelperWriteAppImageApplyScript(workingRoot, @"appimage-replace", currentAppImagePath, downloadedPath, nil, statePath);
-    if ([scriptPath length] > 0) {
-      [apply setObject:scriptPath forKey:@"script"];
+    NSString *scriptPath = GPHelperWriteAppImageApplyScript(workingRoot, @"appimage-replace", currentAppImagePath, downloadedPath, nil, statePath, relaunchArguments);
+    if ([scriptPath length] == 0) {
+      GPHelperUpdateState(statePath, GPHelperStatusFailed, @"The update apply script could not be written.", nil, nil, nil, nil);
+      return 1;
     }
+    [apply setObject:scriptPath forKey:@"script"];
 #endif
     GPHelperUpdateState(statePath, GPHelperStatusReadyToApply, @"Restart to finish applying the new AppImage.", nil, apply, downloadedPath, nil);
     return 0;

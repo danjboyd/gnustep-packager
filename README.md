@@ -275,3 +275,18 @@ gnustep-packager, including the updater in `updater/`, is released under the
 [MIT License](LICENSE). Monocypher, bundled with `gp-update-helper`, keeps its
 own license (BSD-2-Clause or CC0;
 `updater/objc/gp-update-helper/Source/monocypher/LICENCE.md`).
+
+### Updater relaunch arguments (Linux AppImage)
+
+Call `GPUpdaterCaptureLaunchArguments(argc, argv)` once in application main,
+after creating an autorelease pool and before GNUstep processes defaults or
+application arguments. Check its BOOL result; invalid UTF-8, missing argv[0],
+more than 128 arguments, an argument over 32 KiB or a vector over 64 KiB is
+refused. The updater stores an immutable copy excluding argv[0] and carries
+it as `execution.relaunchArguments` to the Linux replacement script. Empty
+argument arrays are valid; consumers without capture keep the historical
+no-argument relaunch. Argument values are never logged. Windows relaunch
+argument replay is not implemented by this Linux change.
+
+Run `python3 tests/shared/updater-relaunch.py` in a GNUstep build shell for
+the startup, bounds, shell quoting, quit-wait and replacement/relaunch checks.
