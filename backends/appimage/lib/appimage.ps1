@@ -3606,6 +3606,31 @@ function Complete-GpAppImageSmokeProcess {
   }
 }
 
+# The smoke launch extracts the AppImage into its own TMPDIR, and the AppImage
+# runtime deletes the copy only when the app exits by itself. A launch that gets
+# stopped leaves the whole app there, in the log folder CI uploads. Cleans only
+# the smoke's own folder: smoke.environment can point TMPDIR at a shared one.
+function Remove-GpAppImageSmokeExtracts {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$ValidationRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$LogPath
+  )
+
+  $tempPath = Join-Path $ValidationRoot "smoke-env/tmp"
+  if (-not (Test-Path -LiteralPath $tempPath)) {
+    return
+  }
+  foreach ($extract in @(Get-ChildItem -LiteralPath $tempPath -Directory -Filter "appimage_extracted_*")) {
+    try {
+      Remove-Item -LiteralPath $extract.FullName -Recurse -Force -ErrorAction Stop
+    } catch {
+      Write-GpAppImageLogLine -LogPath $LogPath -Message ("Couldn't remove the smoke launch's extracted AppImage {0}: {1}" -f $extract.FullName, $_.Exception.Message)
+    }
+  }
+}
+
 function Invoke-GpAppImageSmoke {
   param(
     [Parameter(Mandatory = $true)]
@@ -3739,6 +3764,7 @@ function Invoke-GpAppImageSmoke {
     }
     $completion = Complete-GpAppImageSmokeProcess -Process $process -StdOutPath $stdoutPath -StdErrPath $stderrPath -LogPath $SmokeLog
     Write-GpAppImageLogLine -LogPath $SmokeLog -Message ("Smoke process exit code: {0}" -f $completion.ExitCode)
+    Remove-GpAppImageSmokeExtracts -ValidationRoot $ValidationRoot -LogPath $SmokeLog
   }
 
   $failure = Get-GpAppImageSmokeFailure -Output $completion.Output

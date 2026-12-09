@@ -7,6 +7,22 @@
   (`myapp://...`): the MSI registers the scheme for its install scope, and the
   AppImage's desktop entry declares it. The URL is the app's launch argument.
 
+## v0.1.19
+
+### Upgrading
+Change `@v0.1.18` to `@v0.1.19` in your `uses:` lines. Nothing else has to
+change. To save Actions storage, also set `upload-logs: failure` and a short
+`log-retention-days`, such as 3.
+
+### Added
+- Reusable workflow inputs `upload-logs` (`always`, `failure` or `never`) and
+  `log-retention-days`, to keep the log and validation artifacts from filling
+  Actions storage. The defaults change nothing.
+
+### Fixed
+- The AppImage smoke launch no longer leaves the extracted app in the log
+  folder. It made the `-logs` artifact as big as the app (77 MB for one app).
+
 ## v0.1.18
 
 ### Upgrading

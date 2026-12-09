@@ -194,6 +194,8 @@ Primary inputs:
 - `upload-artifacts`
 - `artifact-name`
 - `artifact-retention-days`
+- `upload-logs`
+- `log-retention-days`
 - `sign-artifacts`
 - `sign-timestamp-url`
 
@@ -203,6 +205,12 @@ sidecars and any AppImage `.zsync` outputs under the `-packages` artifact.
 The workflow also uploads a dedicated `<artifact-name>-gnustep-cli-new`
 diagnostic artifact containing the selected manifest, setup logs, doctor output,
 and `gnustep-cli-new-blocker-report.md`.
+
+To save Actions storage, set `upload-logs: failure`. The `-logs`,
+`-gnustep-cli-new` and `-validation` artifacts are then uploaded only when the
+job fails or is cancelled; `never` skips them, and `always` is the default.
+`log-retention-days` sets how long those three are kept; by default they follow
+`artifact-retention-days`. Neither input affects the `-packages` artifact.
 
 For hosted Windows MSI runs, keep that diagnostic artifact with release
 candidate evidence. It is the handoff point for upstream issues because it
@@ -243,7 +251,7 @@ still decide how the DMG is signed and whether it is notarized; see
 ```yaml
 jobs:
   package-windows:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/package.manifest.json
       backend: msi
@@ -256,7 +264,7 @@ jobs:
       sign_pfx_password: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
 
   package-linux:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/package.manifest.json
       backend: appimage
@@ -266,7 +274,7 @@ jobs:
       artifact-name: my-app-linux
 
   package-macos:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/package.manifest.json
       backend: dmg
@@ -287,7 +295,7 @@ Advanced self-hosted AppImage example:
 ```yaml
 jobs:
   package-linux:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/package.manifest.json
       backend: appimage
@@ -305,7 +313,7 @@ Advanced self-hosted Windows example:
 ```yaml
 jobs:
   package-windows:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.18
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/package.manifest.json
       backend: msi
