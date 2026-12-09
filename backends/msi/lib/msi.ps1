@@ -332,6 +332,7 @@ function Get-GpMsiConfig {
     RuntimeSeedPaths = [string[]]@($payload["runtimeSeedPaths"])
     BundledFonts = @($bundledFonts)
     FileAssociations = @($(if ($integrations -and $integrations.Contains("fileAssociations")) { $integrations["fileAssociations"] }))
+    UrlSchemes = @(Get-GpUrlSchemes -Manifest $manifest)
     WixToolRoot = $wixToolRoot
     WixVersion = [string]$wixConfig["version"]
     WixDownloadUrl = [string]$wixConfig["downloadUrl"]
@@ -2095,6 +2096,48 @@ function Get-GpMsiOpenWithRegistration {
   }
 }
 
+function Get-GpMsiUrlSchemeRegistration {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Config
+  )
+
+  $schemes = @($Config.UrlSchemes)
+  if ($schemes.Count -eq 0) {
+    return [pscustomobject]@{ RegistrationXml = ""; ComponentRefXml = "" }
+  }
+
+  # Windows starts the launcher with the whole URL as its one argument, which
+  # the launcher passes to the app unchanged. Uninstall removes the keys.
+  $root = if ($Config.InstallScope -eq "perMachine") { "HKLM" } else { "HKCU" }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  function Add-Value([string]$Key, [string]$Name, [string]$Value, [switch]$KeyPath) {
+    $nameAttribute = if ($Name) { ' Name="{0}"' -f (Escape-GpXmlText -Value $Name) } else { "" }
+    $keyPathAttribute = if ($KeyPath) { ' KeyPath="yes"' } else { "" }
+    $lines.Add(('        <RegistryValue Root="{0}" Key="{1}"{2} Type="string" Value="{3}"{4} />' -f $root, (Escape-GpXmlText -Value $Key), $nameAttribute, $(if ($Value) { Escape-GpXmlText -Value $Value } else { "" }), $keyPathAttribute)) | Out-Null
+  }
+
+  $lines.Add('    <DirectoryRef Id="INSTALLDIR">') | Out-Null
+  $lines.Add(('      <Component Id="UrlSchemeRegistration" Guid="{0}">' -f ([guid]::NewGuid().ToString()))) | Out-Null
+  $first = $true
+  foreach ($entry in $schemes) {
+    $key = "Software\Classes\{0}" -f $entry.Scheme
+    $description = if ([string]::IsNullOrWhiteSpace($entry.Description)) { [string]$Config.ProductName } else { $entry.Description }
+    Add-Value -Key $key -Value ("URL:{0}" -f (ConvertTo-GpMsiFormattedLiteral -Value $description)) -KeyPath:$first
+    Add-Value -Key $key -Name "URL Protocol" -Value ""
+    Add-Value -Key "$key\DefaultIcon" -Value ("[INSTALLDIR]{0},0" -f $Config.LauncherFileName)
+    Add-Value -Key "$key\shell\open\command" -Value ('"[INSTALLDIR]{0}" "%1"' -f $Config.LauncherFileName)
+    $first = $false
+  }
+  $lines.Add('      </Component>') | Out-Null
+  $lines.Add('    </DirectoryRef>') | Out-Null
+
+  return [pscustomobject]@{
+    RegistrationXml = ($lines -join "`r`n")
+    ComponentRefXml = '      <ComponentRef Id="UrlSchemeRegistration" />'
+  }
+}
+
 function Write-GpMsiSources {
   param(
     [Parameter(Mandatory = $true)]
@@ -2139,6 +2182,11 @@ function Write-GpMsiSources {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Listed under Open with for {0}" -f ($openWith.Extensions -join ", "))
   }
 
+  $urlSchemes = Get-GpMsiUrlSchemeRegistration -Config $Config
+  if (@($Config.UrlSchemes).Count -gt 0) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Opens links that start with {0}" -f (@($Config.UrlSchemes | ForEach-Object { $_.Scheme + ":" }) -join ", "))
+  }
+
   $productIconXml = Get-GpMsiProductIconXml -IconPath (Resolve-GpMsiIconSourcePath -Config $Config)
   if (-not [string]::IsNullOrEmpty($productIconXml)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed apps shows the icon from {0}" -f $Config.IconRelativePath)
@@ -2164,6 +2212,8 @@ function Write-GpMsiSources {
     "__STOP_RUNTIME_DAEMONS__" = $stopDaemonsXml
     "__OPEN_WITH_REGISTRATION__" = $openWith.RegistrationXml
     "__OPEN_WITH_COMPONENT_REF__" = $openWith.ComponentRefXml
+    "__URL_SCHEME_REGISTRATION__" = $urlSchemes.RegistrationXml
+    "__URL_SCHEME_COMPONENT_REF__" = $urlSchemes.ComponentRefXml
     "__PRODUCT_ICON__" = $productIconXml
     "__INSTALL_SCOPE_GUARD__" = Get-GpMsiInstallScopeGuardXml -Config $Config
   }

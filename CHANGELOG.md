@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- `integrations.urlSchemes` makes an app open links with its own URL scheme
+  (`myapp://...`): the MSI registers the scheme for its install scope, and the
+  AppImage's desktop entry declares it. The URL is the app's launch argument.
+
 ## v0.1.19
 
 ### Upgrading
