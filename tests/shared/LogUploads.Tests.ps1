@@ -18,7 +18,11 @@ Describe "Reusable workflow log uploads" {
     $script:steps[$_] | Should -Match ([regex]::Escape('${{ inputs.log-retention-days || inputs.artifact-retention-days }}'))
   }
 
+  It "<_> doesn't fail the build when the upload fails" -ForEach @("Upload Logs", "Upload gnustep-cli-new Diagnostics", "Upload Validation Output") {
+    $script:steps[$_] | Should -Match "(?m)^        continue-on-error: true$"
+  }
+
   It "leaves the packages alone" {
-    $script:steps["Upload Package Artifacts"] | Should -Not -Match "upload-logs|log-retention-days"
+    $script:steps["Upload Package Artifacts"] | Should -Not -Match "upload-logs|log-retention-days|continue-on-error"
   }
 }
