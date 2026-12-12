@@ -7,6 +7,17 @@
   (`myapp://...`): the MSI registers the scheme for its install scope, and the
   AppImage's desktop entry declares it. The URL is the app's launch argument.
 
+## v0.1.20
+
+### Upgrading
+Change `@v0.1.19` to `@v0.1.20` in your `uses:` lines. Nothing else has to
+change.
+
+### Fixed
+- When the account's Actions storage is full, the log, gnustep-cli-new and
+  validation uploads now warn instead of failing a build that passed. The
+  package upload still fails, since releases need it.
+
 ## v0.1.19
 
 ### Upgrading

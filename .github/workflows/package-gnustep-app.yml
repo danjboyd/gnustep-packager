@@ -993,6 +993,8 @@ jobs:
 
       - name: Upload Logs
         if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
+        # A full Actions storage quota must not fail a build that passed.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-logs
@@ -1002,6 +1004,8 @@ jobs:
 
       - name: Upload gnustep-cli-new Diagnostics
         if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) && inputs.backend != 'dmg' }}
+        # A full Actions storage quota must not fail a build that passed.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-gnustep-cli-new
@@ -1011,6 +1015,8 @@ jobs:
 
       - name: Upload Validation Output
         if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
+        # A full Actions storage quota must not fail a build that passed.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-validation
