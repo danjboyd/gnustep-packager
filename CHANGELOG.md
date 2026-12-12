@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- When the account's Actions storage is full, the log, gnustep-cli-new and
+  validation uploads now warn instead of failing a build that passed. The
+  package upload still fails, since releases need it.
+
 ## v0.1.19
 
 ### Upgrading
