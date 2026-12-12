@@ -55,6 +55,12 @@ Applications without file associations are supported: with an empty
 `MimeType` from the desktop entry, and uses `Exec=AppRun` without `%F`.
 Consumers should not declare placeholder extensions to get a package.
 
+## URL Schemes
+Each `integrations.urlSchemes` entry adds `x-scheme-handler/<scheme>` to the
+desktop entry's `MimeType`, and nothing to the MIME package. `Exec` is then
+`AppRun %u`, or `AppRun %U` when there are file associations too; with `%U`
+files arrive as `file:` URLs, which AppRun turns back into paths.
+
 ## Compliance and Diagnostics
 Shared compliance entries map to:
 

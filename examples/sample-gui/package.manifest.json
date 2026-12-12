@@ -116,6 +116,12 @@
   },
   "integrations": {
     "shortcutName": "Sample GNUstep App",
+    "urlSchemes": [
+      {
+        "scheme": "gp-sample-gui",
+        "description": "Sample GUI link"
+      }
+    ],
     "fileAssociations": [
       {
         "kind": "extension",
