@@ -215,6 +215,14 @@ Important fields:
   with the same file name are refused. For example, Adwaita:
   `"licenses": [{"file": "COPYING.LIB", "license": "LGPL-2.1-or-later"},
   {"file": "THIRD-PARTY-NOTICES", "name": "Adwaita theme images"}]`.
+- `sourceSubdirectory`
+  Optional directory inside the source (`repo` checkout or `workspacePath`)
+  where the build runs, for a repository that holds several themes. funthemes
+  builds Gumdrop with `"sourceSubdirectory": "Themes/Gumdrop"`. Its makefile
+  can still reach `../../Shared`, because the whole repository is checked out.
+  The path is relative and can't contain `..`. The packager looks for the
+  built `<name>.theme` there and in the install root. Changing it makes the
+  next run rebuild the theme rather than reuse the last one.
 - `build`
   Optional command, install command, and environment overrides for advanced
   theme builds.
