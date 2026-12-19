@@ -45,6 +45,15 @@
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
+### Fixed
+
+- AppImage: a backslash in an `environment` value, a launch argument or an
+  app default written into AppRun reached the app doubled (`C:\a` became
+  `C:\\a`). A string default holding a quote or a backslash was
+  written wrong in the same way. An empty `environment` value no longer stops
+  the build, and text such as `__GP_TOKEN_0__` in a value is no longer replaced
+  with an AppRun root variable.
+
 ## v0.1.20
 
 ### Upgrading
