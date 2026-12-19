@@ -144,13 +144,17 @@ function Set-GpUnixExecutable {
   }
 }
 
+# Escapes a string for use inside a double-quoted sh word. Only \, ", $ and `
+# are special there. String.Replace, not -replace: a regex replacement would
+# need its own escaping, and getting that wrong doubled every backslash.
 function Escape-GpShDoubleQuotedLiteral {
   param(
     [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
     [string]$Value
   )
 
-  return (($Value -replace "\\", "\\\\") -replace '"', '\"' -replace '\$', '\$' -replace '`', '\`')
+  return $Value.Replace('\', '\\').Replace('"', '\"').Replace('$', '\$').Replace('`', '\`')
 }
 
 function Get-GpAppImageDiagnosticsDocPath {
@@ -1220,7 +1224,7 @@ function Convert-GpAppImageValueToShellExpression {
     [string]$Value
   )
 
-  if ($null -eq $Value) {
+  if ([string]::IsNullOrEmpty($Value)) {
     return '""'
   }
 
@@ -1232,11 +1236,13 @@ function Convert-GpAppImageValueToShellExpression {
     "{@userRuntimeDir}" = '${GP_USER_RUNTIME_DIR}'
   }
 
+  # The placeholders hold a NUL, which no sh word can carry, so no text in
+  # the value can be mistaken for one.
   $resolved = [string]$Value
   $placeholders = @{}
   $index = 0
   foreach ($token in $replacements.Keys) {
-    $placeholder = "__GP_TOKEN_{0}__" -f $index
+    $placeholder = "`0GP_TOKEN_{0}`0" -f $index
     $index += 1
     $resolved = $resolved.Replace($token, $placeholder)
     $placeholders[$placeholder] = [string]$replacements[$token]
