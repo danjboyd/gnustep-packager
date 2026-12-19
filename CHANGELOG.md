@@ -45,6 +45,14 @@
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
+### Fixed
+
+- DMG: an `hdiutil` call that fails with "Resource busy" is retried up to
+  three more times, waiting 5, 10 and 15 seconds, and each retry is logged.
+  The disk-image service on hosted macOS runners sometimes still holds an
+  earlier image, and that failed a build that would have passed a moment later.
+  Other `hdiutil` errors still fail at once.
+
 ## v0.1.20
 
 ### Upgrading
