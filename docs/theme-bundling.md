@@ -86,14 +86,12 @@ So:
    That matches the fontconfig enumerator's fallback order
    (`FCFontEnumerator -defaultSystemFontName`: DejaVuSans, then Bitstream
    Vera, FreeSans, Tahoma).
-2. **A repository with several themes needs `build.command`.**
-   funthemes has no top-level makefile; Gumdrop builds from `Themes/Gumdrop`
-   and uses `../../Shared`. The default build command, `make clean; make;
-   make install ...`, runs at the checkout's root. A manifest can set
-   `build.command`, for example
-   as in the sketch below, but it then has to pass the install path that the
-   default command fills in. A
-   `themeInputs[].sourceSubdirectory` field would remove that.
+2. **A repository with several themes: done.**
+   `themeInputs[].sourceSubdirectory` names where in the checkout the build
+   runs, for example `Themes/Gumdrop` for funthemes. The default
+   `make clean; make; make install ...` then runs there, with the install
+   path filled in. The whole repository is still checked out, so the theme's
+   `../../Shared` resolves.
 3. **Gumdrop's look on Windows is untested.** Its README and checks cover X11:
    client-decorated windows, `GSBackBorderlessWindowAlpha` and popover
    shadows. The win32 server ignores those X11 defaults, so Gumdrop may draw
@@ -103,7 +101,16 @@ So:
 4. **The MSI has no theme sidecar.** `<artifact-base>.themes.json`
    (`docs/appimage-theme-metadata.md`) is AppImage-only. The in-payload
    `metadata/gnustep-packager-theme-report.json` is written for both.
-5. **DMG:** `themeInputs` for macOS aren't provisioned into a native app
+   Since 2026-11-30 the MSI payload's report is formatVersion 2, like the
+   AppImage's (`docs/msi-theme-metadata.md`, phase 1, agreed with
+   gnustep-themes). A sidecar beside the `.msi` is held until a reader needs
+   one.
+5. **Theme licences: done.** `themeInputs[].licenses` stages a theme's own
+   licence files (its `COPYING.LIB`, or a notices file for third-party
+   images) and lists them in the MSI's and AppImage's notices. Before it, an
+   app had to copy them in its stage script and declare them in
+   `compliance.runtimeNotices`.
+6. **DMG:** `themeInputs` for macOS aren't provisioned into a native app
    bundle. The backend notes that and ignores them.
 
 ## How To: A Theme and Its Fonts in Both Installers
@@ -157,7 +164,7 @@ it. That needs no host package at all.
       "platforms": ["linux", "windows"],
       "required": true,
       "default": true,
-      "build": { "command": "cd Themes/Gumdrop && make clean && make && make install GNUSTEP_INSTALLATION_DOMAIN=USER GNUSTEP_HOME=\"$GNUSTEP_HOME\"" }
+      "sourceSubdirectory": "Themes/Gumdrop"
     }
   ],
   "backends": {
@@ -216,11 +223,12 @@ AppImage.
   backend doesn't read fontconfig (gap 1).
 - The theme's own look on each platform is the theme's business. Gumdrop's
   X11 defaults don't apply on Windows (gap 3).
-- `themeInputs` don't reach a DMG (gap 5).
+- `themeInputs` don't reach a DMG (gap 6).
 
 ### Theme build commands
 
-The build shell's environment sets `GNUSTEP_HOME` to the theme's install
+The build runs in the theme's source, or in its `sourceSubdirectory`. The
+build shell's environment sets `GNUSTEP_HOME` to the theme's install
 root (`Get-GpThemeBuildShellConfig`), and the command passes it to
 `make install` explicitly because gnustep-make otherwise uses `$(HOME)`. The
 default command writes the path literally because `GNUstep.sh` unsets

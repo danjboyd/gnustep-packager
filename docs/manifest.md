@@ -190,12 +190,39 @@ Important fields:
   can each be the default on their own platform. If both are present for the
   same platform, they must match.
 
+  Inputs not marked default are still built and installed beside the default
+  one, so an app can bundle extra themes for its users to pick (Workforce's
+  Gumdrop next to Adwaita and WinUITheme). Each required one gets its own
+  `bundled-theme` contract check, and the theme report and AppImage
+  `.themes.json` list it with `default: false`.
+
   A `packagedDefaults.defaultTheme` that names a theme input applies only on
   that input's platforms: an MSI-only `WinUITheme` is not seeded as the
   AppImage's default. The target platform is `-Platform`, else the requested
   backend's platform, else the host's.
 - `workspacePath`
   Optional local checkout override for developer workflows.
+- `licenses`
+  Optional licence files to ship with the theme: an array of objects with
+  `file` (required: a path inside the theme's source checkout), `name` and
+  `license` (an expression such as `LGPL-2.1-or-later`). Provisioning copies
+  each file to `<payload.metadataRoot>/licenses/themes/<name>/<file name>`, and
+  fails a required theme (or warns for an optional one) when a file is
+  missing. The MSI and AppImage list each one in `THIRD-PARTY-NOTICES.txt`,
+  only for the backends the theme input applies to, and fail when the file
+  isn't in the payload. `name` defaults to `<theme> theme`, or
+  `<theme> theme (<file name>)` when the theme lists several files. Two files
+  with the same file name are refused. For example, Adwaita:
+  `"licenses": [{"file": "COPYING.LIB", "license": "LGPL-2.1-or-later"},
+  {"file": "THIRD-PARTY-NOTICES", "name": "Adwaita theme images"}]`.
+- `sourceSubdirectory`
+  Optional directory inside the source (`repo` checkout or `workspacePath`)
+  where the build runs, for a repository that holds several themes. funthemes
+  builds Gumdrop with `"sourceSubdirectory": "Themes/Gumdrop"`. Its makefile
+  can still reach `../../Shared`, because the whole repository is checked out.
+  The path is relative and can't contain `..`. The packager looks for the
+  built `<name>.theme` there and in the install root. Changing it makes the
+  next run rebuild the theme rather than reuse the last one.
 - `build`
   Optional command, install command, and environment overrides for advanced
   theme builds.

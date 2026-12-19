@@ -1,6 +1,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# Host-dependency planning and the MSYS2 and apt installers: host-setup.ps1.
+. (Join-Path $PSScriptRoot "host-setup.ps1")
+
 function Get-GpToolRoot {
   return (Resolve-Path (Join-Path $PSScriptRoot "..\\..")).Path
 }
@@ -463,184 +466,6 @@ function Get-GpHostPlatform {
   return "unknown"
 }
 
-function Get-GpHostDependencyProviders {
-  $providers = [System.Collections.Generic.List[psobject]]::new()
-
-  $providers.Add([pscustomobject]@{
-    Id                      = "windows-msys2"
-    Platform                = "windows"
-    PackageManager          = "msys2"
-    ManifestPlatformKey     = "windows"
-    ManifestPackageListKey  = "msys2Packages"
-    WorkflowInputName       = "msys2-packages"
-    WorkflowOutputPrefix    = "msys2"
-    DisplayName             = "Windows MSYS2"
-  }) | Out-Null
-
-  $providers.Add([pscustomobject]@{
-    Id                      = "linux-apt"
-    Platform                = "linux"
-    PackageManager          = "apt"
-    ManifestPlatformKey     = "linux"
-    ManifestPackageListKey  = "aptPackages"
-    WorkflowInputName       = "appimage-apt-packages"
-    WorkflowOutputPrefix    = "apt"
-    DisplayName             = "Linux apt"
-  }) | Out-Null
-
-  return @($providers.ToArray())
-}
-
-function Get-GpHostDependencyProvider {
-  param(
-    [string]$Id,
-    [string]$Platform,
-    [string]$PackageManager
-  )
-
-  foreach ($provider in @(Get-GpHostDependencyProviders)) {
-    if (-not [string]::IsNullOrWhiteSpace($Id) -and $provider.Id -eq $Id) {
-      return $provider
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($Platform) -and
-        -not [string]::IsNullOrWhiteSpace($PackageManager) -and
-        $provider.Platform -eq $Platform -and
-        $provider.PackageManager -eq $PackageManager) {
-      return $provider
-    }
-  }
-
-  if (-not [string]::IsNullOrWhiteSpace($Id)) {
-    throw "Unsupported host dependency provider: $Id"
-  }
-
-  throw "Unsupported host dependency provider for platform '$Platform' and package manager '$PackageManager'."
-}
-
-function Get-GpNonEmptyStringList {
-  param(
-    [AllowNull()]
-    [object[]]$Values
-  )
-
-  $items = [System.Collections.Generic.List[string]]::new()
-  foreach ($value in @($Values)) {
-    if ($value -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$value)) {
-      $items.Add(([string]$value).Trim()) | Out-Null
-    }
-  }
-
-  return [string[]]@($items.ToArray())
-}
-
-function Join-GpUniquePackageList {
-  param(
-    [AllowNull()]
-    [object[]]$Values
-  )
-
-  $items = [System.Collections.Generic.List[string]]::new()
-  foreach ($value in @($Values)) {
-    if ($null -eq $value) {
-      continue
-    }
-
-    foreach ($line in @(([string]$value) -split '\s+')) {
-      $trimmed = $line.Trim()
-      if (-not [string]::IsNullOrWhiteSpace($trimmed) -and -not $items.Contains($trimmed)) {
-        $items.Add($trimmed) | Out-Null
-      }
-    }
-  }
-
-  return [string]::Join(' ', @($items))
-}
-
-function Get-GpManifestHostDependencyGroups {
-  param(
-    [Parameter(Mandatory = $true)]
-    [System.Collections.IDictionary]$Manifest
-  )
-
-  $hostDependencies = if ($Manifest.Contains("hostDependencies") -and ($Manifest["hostDependencies"] -is [System.Collections.IDictionary])) {
-    $Manifest["hostDependencies"]
-  } else {
-    @{}
-  }
-
-  $groups = [System.Collections.Generic.List[psobject]]::new()
-  foreach ($provider in @(Get-GpHostDependencyProviders)) {
-    $platformConfig = if ($hostDependencies.Contains($provider.ManifestPlatformKey) -and ($hostDependencies[$provider.ManifestPlatformKey] -is [System.Collections.IDictionary])) {
-      $hostDependencies[$provider.ManifestPlatformKey]
-    } else {
-      @{}
-    }
-
-    $packages = @(Get-GpNonEmptyStringList -Values @($platformConfig[$provider.ManifestPackageListKey]))
-    if ($packages.Count -le 0) {
-      continue
-    }
-
-    $groups.Add([pscustomobject]@{
-      ProviderId             = $provider.Id
-      Platform               = $provider.Platform
-      PackageManager         = $provider.PackageManager
-      ManifestPlatformKey    = $provider.ManifestPlatformKey
-      ManifestPackageListKey = $provider.ManifestPackageListKey
-      Packages               = [string[]]@($packages)
-    }) | Out-Null
-  }
-
-  return @($groups.ToArray())
-}
-
-function Get-GpHostDependencies {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Context
-  )
-
-  $groups = @(Get-GpManifestHostDependencyGroups -Manifest $Context.Manifest)
-  $windowsMsys2 = @($groups | Where-Object { $_.ProviderId -eq "windows-msys2" } | Select-Object -First 1)
-  $linuxApt = @($groups | Where-Object { $_.ProviderId -eq "linux-apt" } | Select-Object -First 1)
-
-  return [pscustomobject]@{
-    Groups = @($groups)
-    WindowsMsys2Packages = [string[]]@($(if ($windowsMsys2.Count -gt 0) { $windowsMsys2[0].Packages } else { @() }))
-    LinuxAptPackages = [string[]]@($(if ($linuxApt.Count -gt 0) { $linuxApt[0].Packages } else { @() }))
-  }
-}
-
-function Get-GpHostDependencyPlan {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Context,
-    [string]$Backend
-  )
-
-  $platform = Get-GpHostPlatform
-  $groups = [System.Collections.Generic.List[psobject]]::new()
-  foreach ($group in @(Get-GpManifestHostDependencyGroups -Manifest $Context.Manifest)) {
-    if ($group.Platform -ne $platform) {
-      continue
-    }
-
-    $groups.Add([pscustomobject]@{
-      ProviderId = $group.ProviderId
-      Platform = $group.Platform
-      PackageManager = $group.PackageManager
-      Packages = [string[]]@($group.Packages)
-      Backend = $(if (-not [string]::IsNullOrWhiteSpace($Backend)) { $Backend } else { $null })
-    }) | Out-Null
-  }
-
-  return [pscustomobject]@{
-    HostPlatform = $platform
-    Groups = @($groups.ToArray())
-  }
-}
-
 function Get-GpThemeTargetPlatform {
   param(
     [string]$Backend
@@ -752,18 +577,39 @@ function Get-GpThemeInputs {
       @{}
     }
 
+    $themeName = $(if ($item.Contains("name")) { [string]$item["name"] } else { $null })
+    $licenseEntries = @()
+    if ($item.Contains("licenses") -and ($item["licenses"] -is [System.Collections.IEnumerable]) -and -not ($item["licenses"] -is [string])) {
+      $licenseEntries = @(@($item["licenses"]) | Where-Object { ($_ -is [System.Collections.IDictionary]) -and $_.Contains("file") -and -not [string]::IsNullOrWhiteSpace([string]$_["file"]) })
+    }
+    $licenses = @(
+      foreach ($licenseEntry in $licenseEntries) {
+        $licenseFile = ([string]$licenseEntry["file"]) -replace "\\", "/"
+        $licenseFileName = [System.IO.Path]::GetFileName($licenseFile)
+        $defaultName = if ($licenseEntries.Count -gt 1) { "{0} theme ({1})" -f $themeName, $licenseFileName } else { "{0} theme" -f $themeName }
+        [pscustomobject]@{
+          File = $licenseFile
+          FileName = $licenseFileName
+          Name = $(if ($licenseEntry.Contains("name") -and -not [string]::IsNullOrWhiteSpace([string]$licenseEntry["name"])) { [string]$licenseEntry["name"] } else { $defaultName })
+          License = $(if ($licenseEntry.Contains("license") -and -not [string]::IsNullOrWhiteSpace([string]$licenseEntry["license"])) { [string]$licenseEntry["license"] } else { $null })
+        }
+      }
+    )
+
     $items.Add([pscustomobject]@{
       Index = $index
-      Name = $(if ($item.Contains("name")) { [string]$item["name"] } else { $null })
+      Name = $themeName
       Repo = $(if ($item.Contains("repo")) { [string]$item["repo"] } else { $null })
       Ref = $(if ($item.Contains("ref")) { [string]$item["ref"] } else { $null })
       Platforms = [string[]]@($item["platforms"])
       Required = [bool]($item.Contains("required") -and $item["required"])
       Default = [bool]($item.Contains("default") -and $item["default"])
       WorkspacePath = $(if ($item.Contains("workspacePath")) { [string]$item["workspacePath"] } else { $null })
+      SourceSubdirectory = $(if ($item.Contains("sourceSubdirectory")) { ([string]$item["sourceSubdirectory"] -replace '\\', '/').Trim('/') } else { $null })
       BuildCommand = $(if ($build.Contains("command")) { [string]$build["command"] } else { $null })
       InstallCommand = $(if ($build.Contains("installCommand")) { [string]$build["installCommand"] } else { $null })
       BuildEnvironment = $(if ($build.Contains("environment") -and ($build["environment"] -is [System.Collections.IDictionary])) { [hashtable](Copy-GpValue -Value $build["environment"]) } else { @{} })
+      Licenses = @($licenses)
       Applies = [bool]$applies
       Source = ("themeInputs[{0}]" -f $index)
     }) | Out-Null
@@ -839,61 +685,6 @@ function Apply-GpDeclarativeThemeDefaults {
   }
 
   return $resolved
-}
-
-function Get-GpWorkflowHostSetupPlan {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Context,
-    [string]$Backend,
-    [switch]$SkipDefaultHostSetup,
-    [string]$AdditionalMsys2Packages,
-    [string]$Msys2PackageUrls,
-    [string]$AdditionalAptPackages
-  )
-
-  $hostDependencies = Get-GpHostDependencies -Context $Context
-  $errors = [System.Collections.Generic.List[string]]::new()
-  $mode = if ($SkipDefaultHostSetup) { "verify-only" } else { "install-and-verify" }
-
-  $manifestMsys2Packages = [string[]]@($hostDependencies.WindowsMsys2Packages)
-  $manifestAptPackages = [string[]]@($hostDependencies.LinuxAptPackages)
-  $additionalMsys2Text = Join-GpUniquePackageList -Values @($AdditionalMsys2Packages)
-  $additionalAptText = Join-GpUniquePackageList -Values @($AdditionalAptPackages)
-  $msys2PackageUrlText = Join-GpUniquePackageList -Values @($Msys2PackageUrls)
-
-  if ($SkipDefaultHostSetup -and $Backend -eq "msi" -and -not [string]::IsNullOrWhiteSpace($msys2PackageUrlText)) {
-    $errors.Add('`msys2-package-urls` is not applied when `skip-default-host-setup: true`. Install those packages in your caller preflight.') | Out-Null
-  }
-
-  if ($SkipDefaultHostSetup -and $Backend -eq "msi" -and -not [string]::IsNullOrWhiteSpace($additionalMsys2Text)) {
-    $errors.Add('`msys2-packages` is not applied when `skip-default-host-setup: true`. Declare app-specific MSYS2 packages under `hostDependencies.windows.msys2Packages` or install them in your caller preflight.') | Out-Null
-  }
-
-  if ($SkipDefaultHostSetup -and $Backend -eq "appimage" -and -not [string]::IsNullOrWhiteSpace($additionalAptText)) {
-    $errors.Add('`appimage-apt-packages` is not applied when `skip-default-host-setup: true`. Declare app-specific apt packages under `hostDependencies.linux.aptPackages` or install them in your caller preflight.') | Out-Null
-  }
-
-  $summary = if ($SkipDefaultHostSetup) {
-    "Default host setup disabled; the workflow will rely on caller preflight and shared manifest-driven verification on the target runner."
-  } else {
-    "Default host setup enabled; the workflow will install the documented backend baseline plus manifest-declared and additive host packages before packaging."
-  }
-
-  return [pscustomobject]@{
-    Backend = $Backend
-    HostSetupMode = $mode
-    Summary = $summary
-    ShouldInstallManifestDependencies = (-not [bool]$SkipDefaultHostSetup)
-    ManifestMsys2Packages = [string[]]@($manifestMsys2Packages)
-    ManifestAptPackages = [string[]]@($manifestAptPackages)
-    ManifestMsys2PackageText = Join-GpUniquePackageList -Values @($manifestMsys2Packages)
-    ManifestAptPackageText = Join-GpUniquePackageList -Values @($manifestAptPackages)
-    ResolvedMsys2PackageText = Join-GpUniquePackageList -Values @($AdditionalMsys2Packages, (Join-GpUniquePackageList -Values @($manifestMsys2Packages)))
-    ResolvedAptPackageText = Join-GpUniquePackageList -Values @($AdditionalAptPackages, (Join-GpUniquePackageList -Values @($manifestAptPackages)))
-    Msys2PackageUrlText = $msys2PackageUrlText
-    Errors = [string[]]@($errors.ToArray())
-  }
 }
 
 # Lays a CLANG64 MSYS2 package (.pkg.tar.zst) over a GNUstep toolchain root
@@ -992,14 +783,6 @@ function Install-GpMsys2PackageOverlay {
   }
 }
 
-# The manifest's MSYS2 packages that must also reach the gnustep-cli-new
-# toolchain. setup-msys2 installs hostDependencies.windows.msys2Packages into
-# the bootstrap shell, but an app built with `gnustep build` runs make inside
-# the toolchain's own MSYS2 runtime: its pkg-config searches only the
-# toolchain's prefix, and the MSI stages that runtime, not the shell. So a
-# CLANG64 library such as libvterm was installed yet not found ("required
-# packages were not found: vterm"). Only CLANG64 packages are laid over the
-# toolchain; shell tools (make, curl) stay in the shell.
 # When the packaging pipeline fails, the cause is in a log under outputs.logRoot
 # that's only reachable by downloading the logs artifact. This picks the newest
 # pipeline log and pulls out what a reader needs on the run page: the error
@@ -1200,6 +983,14 @@ function Resolve-GpMsys2PackageClosure {
   return @($result.ToArray())
 }
 
+# The manifest's MSYS2 packages that must also reach the gnustep-cli-new
+# toolchain. setup-msys2 installs hostDependencies.windows.msys2Packages into
+# the bootstrap shell, but an app built with `gnustep build` runs make inside
+# the toolchain's own MSYS2 runtime: its pkg-config searches only the
+# toolchain's prefix, and the MSI stages that runtime, not the shell. So a
+# CLANG64 library such as libvterm was installed yet not found ("required
+# packages were not found: vterm"). Only CLANG64 packages are laid over the
+# toolchain; shell tools (make, curl) stay in the shell.
 function Get-GpMsys2ToolchainOverlayPackages {
   param([string[]]$Packages)
 
@@ -1748,6 +1539,12 @@ function Test-GpManifest {
         if ($themeInput.Contains("workspacePath") -and -not (Test-StringValue $themeInput["workspacePath"])) {
           Add-Issue "$label.workspacePath must be a non-empty string when present."
         }
+        if ($themeInput.Contains("sourceSubdirectory")) {
+          $subdirectoryProblem = Get-GpThemeSourceSubdirectoryProblem -Value $themeInput["sourceSubdirectory"]
+          if ($subdirectoryProblem) {
+            Add-Issue "$label.sourceSubdirectory $subdirectoryProblem"
+          }
+        }
         if (-not $themeInput.Contains("required") -or -not ($themeInput["required"] -is [bool])) {
           Add-Issue "$label.required must be a boolean."
         }
@@ -1777,6 +1574,47 @@ function Test-GpManifest {
               } else {
                 $defaultByPlatform[$platformKey] = [string]$themeInput["name"]
               }
+            }
+          }
+        }
+
+        if ($themeInput.Contains("licenses")) {
+          if (-not ($themeInput["licenses"] -is [System.Collections.IEnumerable]) -or ($themeInput["licenses"] -is [string]) -or ($themeInput["licenses"] -is [System.Collections.IDictionary])) {
+            Add-Issue "$label.licenses must be an array when present."
+          } else {
+            $licenseIndex = 0
+            $licenseFileNames = @{}
+            foreach ($licenseEntry in @($themeInput["licenses"])) {
+              $licenseLabel = "$label.licenses[$licenseIndex]"
+              if (-not ($licenseEntry -is [System.Collections.IDictionary])) {
+                Add-Issue "$licenseLabel must be an object."
+              } else {
+                if (-not $licenseEntry.Contains("file") -or -not (Test-StringValue $licenseEntry["file"])) {
+                  Add-Issue "$licenseLabel.file must be a non-empty string."
+                } else {
+                  $licenseFileProblem = Get-GpThemeLicenseFileProblem -File ([string]$licenseEntry["file"])
+                  if ($null -ne $licenseFileProblem) {
+                    Add-Issue "$licenseLabel.file $licenseFileProblem"
+                  } else {
+                    $licenseFileName = [System.IO.Path]::GetFileName(((([string]$licenseEntry["file"]) -replace "\\", "/")))
+                    if ($licenseFileNames.ContainsKey($licenseFileName.ToLowerInvariant())) {
+                      Add-Issue "$licenseLabel.file has the same file name as another of this theme's licenses ($licenseFileName); they would overwrite each other."
+                    }
+                    $licenseFileNames[$licenseFileName.ToLowerInvariant()] = $true
+                  }
+                }
+                foreach ($licenseKey in @("name", "license")) {
+                  if ($licenseEntry.Contains($licenseKey) -and -not (Test-StringValue $licenseEntry[$licenseKey])) {
+                    Add-Issue "$licenseLabel.$licenseKey must be a non-empty string when present."
+                  }
+                }
+                foreach ($licenseKey in @($licenseEntry.Keys)) {
+                  if ([string]$licenseKey -notin @("file", "name", "license")) {
+                    Add-Issue "$licenseLabel has an unknown key '$licenseKey' (allowed: file, name, license)."
+                  }
+                }
+              }
+              $licenseIndex += 1
             }
           }
         }
@@ -2398,10 +2236,13 @@ function Get-GpHostEnvironment {
   }
 }
 
+# The manifest's compliance.runtimeNotices, and with -Backend also the
+# licence files of the theme inputs that apply to that backend.
 function Get-GpComplianceEntries {
   param(
     [Parameter(Mandatory = $true)]
-    [System.Collections.IDictionary]$Manifest
+    [System.Collections.IDictionary]$Manifest,
+    [string]$Backend
   )
 
   $entries = [System.Collections.Generic.List[hashtable]]::new()
@@ -2413,6 +2254,12 @@ function Get-GpComplianceEntries {
           $entries.Add([hashtable](Copy-GpValue -Value $entry)) | Out-Null
         }
       }
+    }
+  }
+
+  if (-not [string]::IsNullOrWhiteSpace($Backend)) {
+    foreach ($entry in @(Get-GpThemeLicenseNoticeEntries -Manifest $Manifest -Backend $Backend)) {
+      $entries.Add($entry) | Out-Null
     }
   }
 
@@ -4374,226 +4221,6 @@ function Invoke-GpCapturedProcess {
   }
 }
 
-function Get-GpMsys2PacmanPath {
-  $candidates = [System.Collections.Generic.List[string]]::new()
-  if (-not [string]::IsNullOrWhiteSpace($env:MSYS2_LOCATION)) {
-    $candidates.Add((Join-Path $env:MSYS2_LOCATION "usr\\bin\\pacman.exe")) | Out-Null
-  }
-  $candidates.Add("C:\\msys64\\usr\\bin\\pacman.exe") | Out-Null
-
-  foreach ($candidate in @($candidates)) {
-    if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path $candidate)) {
-      return $candidate
-    }
-  }
-
-  $command = Get-Command pacman.exe -ErrorAction SilentlyContinue
-  if ($null -ne $command -and -not [string]::IsNullOrWhiteSpace([string]$command.Source)) {
-    return [string]$command.Source
-  }
-
-  return $null
-}
-
-function Get-GpMissingMsys2Packages {
-  param(
-    [string[]]$Packages = @()
-  )
-
-  $pacmanPath = Get-GpMsys2PacmanPath
-  if ([string]::IsNullOrWhiteSpace($pacmanPath)) {
-    throw "MSYS2 pacman.exe was not found. Set MSYS2_LOCATION or install the documented MSYS2 CLANG64 baseline."
-  }
-
-  $missing = [System.Collections.Generic.List[string]]::new()
-  foreach ($packageName in @($Packages)) {
-    $result = Invoke-GpCapturedProcess -FilePath $pacmanPath -ArgumentList @("-Q", "--", $packageName)
-    if ($result.ExitCode -ne 0) {
-      $missing.Add($packageName) | Out-Null
-    }
-  }
-
-  return [string[]]@($missing.ToArray())
-}
-
-function Install-GpMsys2Packages {
-  param(
-    [string[]]$Packages = @()
-  )
-
-  $pacmanPath = Get-GpMsys2PacmanPath
-  if ([string]::IsNullOrWhiteSpace($pacmanPath)) {
-    throw "MSYS2 pacman.exe was not found. Set MSYS2_LOCATION or install the documented MSYS2 CLANG64 baseline."
-  }
-
-  $result = Invoke-GpCapturedProcess -FilePath $pacmanPath -ArgumentList @("-S", "--needed", "--noconfirm", "--") + @($Packages)
-  if ($result.ExitCode -ne 0) {
-    $detail = @($result.StdOut, $result.StdErr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    throw ("MSYS2 package installation failed for: {0}. {1}" -f ([string]::Join(", ", @($Packages))), ([string]::Join(" ", $detail)).Trim())
-  }
-}
-
-function Get-GpAptProgram {
-  $command = Get-Command apt-get -ErrorAction SilentlyContinue
-  if ($null -ne $command -and -not [string]::IsNullOrWhiteSpace([string]$command.Source)) {
-    return [string]$command.Source
-  }
-  return $null
-}
-
-function Get-GpMissingAptPackages {
-  param(
-    [string[]]$Packages = @()
-  )
-
-  $dpkgQuery = Get-Command dpkg-query -ErrorAction SilentlyContinue
-  if ($null -eq $dpkgQuery -or [string]::IsNullOrWhiteSpace([string]$dpkgQuery.Source)) {
-    throw "dpkg-query was not found. Linux apt host dependency verification requires a Debian/Ubuntu-style host with dpkg-query available."
-  }
-
-  $missing = [System.Collections.Generic.List[string]]::new()
-  foreach ($packageName in @($Packages)) {
-    $result = Invoke-GpCapturedProcess -FilePath ([string]$dpkgQuery.Source) -ArgumentList @("-W", '-f=${Status}', "--", $packageName)
-    if (($result.ExitCode -ne 0) -or ($result.StdOut -notmatch "install ok installed")) {
-      $missing.Add($packageName) | Out-Null
-    }
-  }
-
-  return [string[]]@($missing.ToArray())
-}
-
-function Install-GpAptPackages {
-  param(
-    [string[]]$Packages = @()
-  )
-
-  $aptGet = Get-GpAptProgram
-  if ([string]::IsNullOrWhiteSpace($aptGet)) {
-    throw "apt-get was not found. Linux apt host dependency installation requires a Debian/Ubuntu-style host with apt-get available."
-  }
-
-  $sudo = Get-Command sudo -ErrorAction SilentlyContinue
-  $prefix = @()
-  if ((Get-Command id -ErrorAction SilentlyContinue) -and ((& id -u) -ne "0")) {
-    if ($null -eq $sudo -or [string]::IsNullOrWhiteSpace([string]$sudo.Source)) {
-      throw "Installing Linux host dependencies requires root or sudo access."
-    }
-    $prefix = @([string]$sudo.Source)
-  }
-
-  foreach ($command in @(
-    @($aptGet, "update"),
-    @($aptGet, "install", "-y", "--no-install-recommends") + @($Packages)
-  )) {
-    $filePath = if ($prefix.Count -gt 0) { $prefix[0] } else { $command[0] }
-    $argumentList = if ($prefix.Count -gt 0) { @($command) } else { @($command | Select-Object -Skip 1) }
-    if ($prefix.Count -eq 0) {
-      $filePath = $command[0]
-    }
-
-    $result = Invoke-GpCapturedProcess -FilePath $filePath -ArgumentList $argumentList
-    if ($result.ExitCode -ne 0) {
-      $detail = @($result.StdOut, $result.StdErr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-      throw ("apt dependency command failed: {0}. {1}" -f ([string]::Join(" ", @($command))), ([string]::Join(" ", $detail)).Trim())
-    }
-  }
-}
-
-function Get-GpMissingHostDependencyPackages {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Provider,
-    [string[]]$Packages = @()
-  )
-
-  switch ($Provider.PackageManager) {
-    "msys2" { return @(Get-GpMissingMsys2Packages -Packages @($Packages)) }
-    "apt" { return @(Get-GpMissingAptPackages -Packages @($Packages)) }
-    default { throw "Unsupported host package manager: $($Provider.PackageManager)" }
-  }
-}
-
-function Install-GpHostDependencyPackages {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Provider,
-    [string[]]$Packages = @()
-  )
-
-  switch ($Provider.PackageManager) {
-    "msys2" { Install-GpMsys2Packages -Packages @($Packages); break }
-    "apt" { Install-GpAptPackages -Packages @($Packages); break }
-    default { throw "Unsupported host package manager: $($Provider.PackageManager)" }
-  }
-}
-
-function Invoke-GpHostDependencyPreflight {
-  param(
-    [Parameter(Mandatory = $true)]
-    [psobject]$Context,
-    [string]$Backend,
-    [string]$LogPath,
-    [switch]$InstallMissing,
-    [switch]$DryRun
-  )
-
-  if ([string]::IsNullOrWhiteSpace($LogPath)) {
-    $LogPath = New-GpCommandLogPath -Context $Context -CommandName "host-preflight"
-  }
-
-  Ensure-GpDirectory -Path (Split-Path -Parent $LogPath) | Out-Null
-  $plan = Get-GpHostDependencyPlan -Context $Context -Backend $Backend
-  $lines = [System.Collections.Generic.List[string]]::new()
-  $lines.Add(("[{0}] host-platform={1}" -f (Get-Date).ToString("o"), $plan.HostPlatform)) | Out-Null
-
-  if (@($plan.Groups).Count -eq 0) {
-    $lines.Add("No manifest-declared host dependencies apply to this host.") | Out-Null
-    Set-Content -Path $LogPath -Value $lines
-    return [pscustomobject]@{
-      HostPlatform = $plan.HostPlatform
-      Groups = @()
-      LogPath = $LogPath
-      InstallMode = [bool]$InstallMissing
-      DryRun = [bool]$DryRun
-    }
-  }
-
-  foreach ($group in @($plan.Groups)) {
-    $provider = Get-GpHostDependencyProvider -Id $group.ProviderId
-    $lines.Add(("Checking {0} packages: {1}" -f $group.PackageManager, ([string]::Join(", ", @($group.Packages))))) | Out-Null
-    if ($DryRun) {
-      $lines.Add(("DRYRUN  would verify {0} packages" -f $group.PackageManager)) | Out-Null
-      continue
-    }
-
-    $missing = @(Get-GpMissingHostDependencyPackages -Provider $provider -Packages @($group.Packages))
-
-    if ($missing.Count -eq 0) {
-      $lines.Add(("OK      all declared {0} packages are already present" -f $group.PackageManager)) | Out-Null
-      continue
-    }
-
-    $lines.Add(("MISSING {0}" -f ([string]::Join(", ", $missing)))) | Out-Null
-    if (-not $InstallMissing) {
-      Set-Content -Path $LogPath -Value $lines
-      throw ("Missing declared {0} host dependencies: {1}. Re-run with -InstallHostDependencies or set GP_INSTALL_HOST_DEPENDENCIES=1. See log: {2}" -f $group.PackageManager, ([string]::Join(", ", $missing)), $LogPath)
-    }
-
-    $lines.Add(("INSTALL {0}" -f ([string]::Join(", ", $missing)))) | Out-Null
-    Install-GpHostDependencyPackages -Provider $provider -Packages $missing
-    $lines.Add(("OK      installed missing {0} packages" -f $group.PackageManager)) | Out-Null
-  }
-
-  Set-Content -Path $LogPath -Value $lines
-  return [pscustomobject]@{
-    HostPlatform = $plan.HostPlatform
-    Groups = @($plan.Groups)
-    LogPath = $LogPath
-    InstallMode = [bool]$InstallMissing
-    DryRun = [bool]$DryRun
-  }
-}
-
 function New-GpTimestamp {
   return (Get-Date -Format "yyyyMMdd-HHmmss-fff")
 }
@@ -4955,6 +4582,110 @@ function Get-GpThemeBundleResourceInventory {
   }
 
   return [string[]]@($items.ToArray() | Sort-Object)
+}
+
+# Why a themeInputs[].licenses[].file value is unusable, or $null. It is
+# read from inside the theme's source checkout, so it must be relative and
+# must not climb out of it.
+function Get-GpThemeLicenseFileProblem {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$File
+  )
+
+  $normalized = $File -replace "\\", "/"
+  if ([System.IO.Path]::IsPathRooted($File) -or $normalized.StartsWith("/") -or $normalized -match "^[A-Za-z]:") {
+    return "must be relative to the theme's source checkout."
+  }
+  if (@($normalized -split "/") -contains "..") {
+    return "must stay inside the theme's source checkout (no '..')."
+  }
+  if ([string]::IsNullOrWhiteSpace([System.IO.Path]::GetFileName($normalized))) {
+    return "must name a file, not a directory."
+  }
+  return $null
+}
+
+# Where a theme's licence file goes in the stage (and so in the installed
+# payload), relative to the stage root: <metadataRoot>/licenses/themes/<theme>/<file name>.
+function Get-GpThemeLicenseStageRelativePath {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$Manifest,
+    [Parameter(Mandatory = $true)]
+    [string]$ThemeName,
+    [Parameter(Mandatory = $true)]
+    [string]$FileName
+  )
+
+  $payload = $Manifest["payload"]
+  $metadataRootRelative = if (($payload -is [System.Collections.IDictionary]) -and $payload.Contains("metadataRoot") -and -not [string]::IsNullOrWhiteSpace([string]$payload["metadataRoot"])) {
+    ([string]$payload["metadataRoot"] -replace "\\", "/").Trim("/")
+  } else {
+    "metadata"
+  }
+  $prefix = if ([string]::IsNullOrWhiteSpace($metadataRootRelative) -or $metadataRootRelative -eq ".") { "" } else { "$metadataRootRelative/" }
+  return ("{0}licenses/themes/{1}/{2}" -f $prefix, $ThemeName, $FileName)
+}
+
+# Copies each of a theme input's licence files from its source checkout into
+# the stage. Returns the stage-relative paths it wrote. Throws when a listed
+# file is missing, so a required theme fails and an optional one warns.
+function Copy-GpThemeLicensesToStage {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Context,
+    [Parameter(Mandatory = $true)]
+    [psobject]$Theme,
+    [Parameter(Mandatory = $true)]
+    [string]$SourcePath
+  )
+
+  $stageRoot = Resolve-GpManifestPath -Context $Context -RelativePath $Context.Manifest["payload"]["stageRoot"]
+  $written = [System.Collections.Generic.List[string]]::new()
+  foreach ($license in @($Theme.Licenses)) {
+    $sourceFile = Join-Path $SourcePath ($license.File -replace "/", [System.IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
+      throw ("licenses: {0} was not found in the theme's source ({1})." -f $license.File, $SourcePath)
+    }
+    $relative = Get-GpThemeLicenseStageRelativePath -Manifest $Context.Manifest -ThemeName ([string]$Theme.Name) -FileName ([string]$license.FileName)
+    $destination = Resolve-GpPathRelativeToBase -BasePath $stageRoot -Path $relative
+    Ensure-GpDirectory -Path (Split-Path -Parent $destination) | Out-Null
+    Copy-Item -LiteralPath $sourceFile -Destination $destination -Force
+    $written.Add($relative) | Out-Null
+  }
+  return @($written.ToArray())
+}
+
+# compliance.runtimeNotices-shaped entries for the licence files of the theme
+# inputs that apply to Backend. Backends list them in THIRD-PARTY-NOTICES.txt
+# next to the manifest's own entries and check each file is in the payload.
+function Get-GpThemeLicenseNoticeEntries {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$Manifest,
+    [Parameter(Mandatory = $true)]
+    [string]$Backend
+  )
+
+  $entries = [System.Collections.Generic.List[hashtable]]::new()
+  foreach ($theme in @(Get-GpThemeInputs -Manifest $Manifest -Backend $Backend -ActiveOnly)) {
+    foreach ($license in @($theme.Licenses)) {
+      $entry = @{
+        name = [string]$license.Name
+        source = $(if (-not [string]::IsNullOrWhiteSpace([string]$theme.Repo)) { "{0} ({1})" -f $theme.Repo, $license.File } else { "Theme {0}: {1}" -f $theme.Name, $license.File })
+        stageRelativePath = Get-GpThemeLicenseStageRelativePath -Manifest $Manifest -ThemeName ([string]$theme.Name) -FileName ([string]$license.FileName)
+      }
+      if (-not [string]::IsNullOrWhiteSpace([string]$license.License)) {
+        $entry["license"] = [string]$license.License
+      }
+      if (-not [string]::IsNullOrWhiteSpace([string]$theme.Ref)) {
+        $entry["version"] = [string]$theme.Ref
+      }
+      $entries.Add($entry) | Out-Null
+    }
+  }
+  return [hashtable[]]@($entries.ToArray())
 }
 
 function Get-GpThemePayloadReportRelativePath {
@@ -5898,6 +5629,51 @@ function Get-GpThemeBuildShellConfig {
   return $shell
 }
 
+# themeInputs[].sourceSubdirectory: where in the checkout the theme builds,
+# for a repository that holds several themes (funthemes builds Gumdrop from
+# Themes/Gumdrop, which reaches ../../Shared). Relative to the checkout, and
+# kept inside it. Returns $null when the value is fine, else what's wrong.
+function Get-GpThemeSourceSubdirectoryProblem {
+  param($Value)
+
+  if (-not ($Value -is [string]) -or [string]::IsNullOrWhiteSpace($Value)) {
+    return "must be a non-empty string when present."
+  }
+  $normalized = ($Value -replace '\\', '/').Trim()
+  if ($normalized.StartsWith("/") -or $normalized -match '^[A-Za-z]:') {
+    return "must be relative to the theme's source, not '$Value'."
+  }
+  $segments = @($normalized.Split('/') | Where-Object { $_ -ne "" -and $_ -ne "." })
+  if ($segments.Count -eq 0) {
+    return "must name a directory below the theme's source, not '$Value'."
+  }
+  if ($segments -contains "..") {
+    return "must stay inside the theme's source; '..' isn't allowed in '$Value'."
+  }
+  return $null
+}
+
+# The directory a theme's build runs in: the checkout, or its
+# sourceSubdirectory. Throws when the subdirectory isn't there.
+function Resolve-GpThemeBuildPath {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Theme,
+    [Parameter(Mandatory = $true)]
+    [string]$SourcePath,
+    [switch]$DryRun
+  )
+
+  if ([string]::IsNullOrWhiteSpace([string]$Theme.SourceSubdirectory)) {
+    return $SourcePath
+  }
+  $buildPath = Join-Path $SourcePath ([string]$Theme.SourceSubdirectory)
+  if (-not $DryRun -and -not (Test-Path -LiteralPath $buildPath -PathType Container)) {
+    throw ("sourceSubdirectory '{0}' was not found in the theme's source {1}." -f $Theme.SourceSubdirectory, $SourcePath)
+  }
+  return $buildPath
+}
+
 function Get-GpThemeBuildCommand {
   param(
     [Parameter(Mandatory = $true)]
@@ -6034,6 +5810,7 @@ function Write-GpThemePayloadReport {
       source = [ordered]@{
         repo = $theme.Repo
         workspacePath = $theme.WorkspacePath
+        sourceSubdirectory = $(if ($theme.PSObject.Properties["SourceSubdirectory"]) { $theme.SourceSubdirectory } else { $null })
         sourcePath = $theme.SourcePath
         ref = $theme.RequestedRef
         resolvedCommit = $theme.ResolvedCommit
@@ -6041,6 +5818,7 @@ function Write-GpThemePayloadReport {
       required = [bool]$theme.Required
       default = [bool]$theme.Default
       backend = $Backend
+      licenses = @(@($theme.Licenses) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
       stagedPath = $(if (-not [string]::IsNullOrWhiteSpace($stagedPath)) { Convert-GpPathToRelative -BasePath $stageRoot -Path $stagedPath } else { $null })
       executable = $(if ($null -ne $structure) { $structure.Executable } else { $null })
       info = $(if ($null -ne $structure) { $structure.InfoPath } else { $null })
@@ -6113,6 +5891,10 @@ function Get-GpThemeProvisioningCurrentResult {
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.WorkspacePath) -and [string]$theme.WorkspacePath -ne [string]$source["workspacePath"]) {
         return $null
       }
+      $reportedSubdirectory = if ($source.Contains("sourceSubdirectory")) { [string]$source["sourceSubdirectory"] } else { "" }
+      if ([string]$theme.SourceSubdirectory -ne $reportedSubdirectory) {
+        return $null
+      }
 
       $stagedRelativePath = if ($match.Contains("stagedPath")) { [string]$match["stagedPath"] } else { $null }
       if ([string]::IsNullOrWhiteSpace($stagedRelativePath)) {
@@ -6125,10 +5907,21 @@ function Get-GpThemeProvisioningCurrentResult {
         return $null
       }
 
+      # A theme whose licence files are missing from the stage (or newly
+      # listed) is provisioned again, so its notices can't point at nothing.
+      $expectedLicenses = @(foreach ($license in @($theme.Licenses)) { Get-GpThemeLicenseStageRelativePath -Manifest $Context.Manifest -ThemeName ([string]$theme.Name) -FileName ([string]$license.FileName) })
+      foreach ($expectedLicense in $expectedLicenses) {
+        if (-not (Test-Path -LiteralPath (Resolve-GpPathRelativeToBase -BasePath $stageRoot -Path $expectedLicense) -PathType Leaf)) {
+          return $null
+        }
+      }
+
       $results.Add([pscustomobject]@{
+        Licenses = @($expectedLicenses)
         Name = $theme.Name
         Repo = $theme.Repo
         WorkspacePath = $theme.WorkspacePath
+        SourceSubdirectory = $theme.SourceSubdirectory
         SourcePath = $(if ($source.Contains("sourcePath")) { [string]$source["sourcePath"] } else { $null })
         RequestedRef = $theme.Ref
         ResolvedCommit = $(if ($source.Contains("resolvedCommit")) { [string]$source["resolvedCommit"] } else { $null })
@@ -6203,6 +5996,7 @@ function Invoke-GpThemeProvisioning {
     $lines.Add(("THEME   {0} required={1} default={2}" -f $theme.Name, $theme.Required, $theme.Default)) | Out-Null
     try {
       $sourcePath = Resolve-GpThemeSourcePath -Context $Context -Theme $theme -SourceRoot $sourceRoot -DryRun:$DryRun
+      $buildPath = Resolve-GpThemeBuildPath -Theme $theme -SourcePath $sourcePath -DryRun:$DryRun
       $installRoot = Join-Path $installBaseRoot $theme.Name
       $resolvedCommit = if ($DryRun) { $null } else { Get-GpGitResolvedCommit -Path $sourcePath }
       $shellConfig = Get-GpThemeBuildShellConfig -Context $Context -Theme $theme -InstallRoot $installRoot -Backend $Backend
@@ -6211,6 +6005,7 @@ function Invoke-GpThemeProvisioning {
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.Repo)) { $lines.Add(("REPO    {0}" -f $theme.Repo)) | Out-Null }
       if (-not [string]::IsNullOrWhiteSpace([string]$theme.Ref)) { $lines.Add(("REF     {0}" -f $theme.Ref)) | Out-Null }
       if (-not [string]::IsNullOrWhiteSpace($resolvedCommit)) { $lines.Add(("COMMIT  {0}" -f $resolvedCommit)) | Out-Null }
+      if ($buildPath -ne $sourcePath) { $lines.Add(("SUBDIR  {0}" -f $theme.SourceSubdirectory)) | Out-Null }
       $lines.Add(("BUILD   {0}" -f $buildCommand)) | Out-Null
 
       if ($DryRun) {
@@ -6218,6 +6013,7 @@ function Invoke-GpThemeProvisioning {
           Name = $theme.Name
           Repo = $theme.Repo
           WorkspacePath = $theme.WorkspacePath
+          SourceSubdirectory = $theme.SourceSubdirectory
           SourcePath = $sourcePath
           RequestedRef = $theme.Ref
           ResolvedCommit = $resolvedCommit
@@ -6232,19 +6028,25 @@ function Invoke-GpThemeProvisioning {
       Ensure-GpDirectory -Path $installRoot | Out-Null
       $invocation = Get-GpShellInvocation -ShellConfig $shellConfig -Command $buildCommand
       $themeLogPath = New-GpCommandLogPath -Context $Context -CommandName ("provision-theme-" + $theme.Name)
-      Invoke-GpShellCommand -Invocation $invocation -WorkingDirectory $sourcePath -LogPath $themeLogPath | Out-Null
+      Invoke-GpShellCommand -Invocation $invocation -WorkingDirectory $buildPath -LogPath $themeLogPath | Out-Null
 
-      $bundlePath = Find-GpInstalledThemeBundle -Roots @($installRoot, $sourcePath) -ThemeName $theme.Name
+      $bundlePath = Find-GpInstalledThemeBundle -Roots @($installRoot, $buildPath) -ThemeName $theme.Name
       if ([string]::IsNullOrWhiteSpace($bundlePath)) {
         throw ("Theme bundle {0}.theme was not found after build/install. Checked {1} and {2}." -f $theme.Name, $installRoot, $sourcePath)
       }
 
       $stagedPath = Copy-GpThemeBundleToStage -Context $Context -ThemeName $theme.Name -BundlePath $bundlePath -Backend $Backend
       $lines.Add(("STAGED  {0}" -f $stagedPath)) | Out-Null
+      $stagedLicenses = @(Copy-GpThemeLicensesToStage -Context $Context -Theme $theme -SourcePath $sourcePath)
+      foreach ($stagedLicense in $stagedLicenses) {
+        $lines.Add(("LICENSE {0}" -f $stagedLicense)) | Out-Null
+      }
       $results.Add([pscustomobject]@{
+        Licenses = @($stagedLicenses)
         Name = $theme.Name
         Repo = $theme.Repo
         WorkspacePath = $theme.WorkspacePath
+        SourceSubdirectory = $theme.SourceSubdirectory
         SourcePath = $sourcePath
         RequestedRef = $theme.Ref
         ResolvedCommit = $resolvedCommit

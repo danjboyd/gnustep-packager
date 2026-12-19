@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Added
+
+- Manifest: `themeInputs[].licenses` ships a theme's own licence files. Each
+  entry names a `file` in the theme's source, with an optional `name` and
+  `license`. Provisioning copies it to
+  `<metadataRoot>/licenses/themes/<theme>/`, and the MSI and AppImage list it
+  in `THIRD-PARTY-NOTICES.txt` for the backends the theme applies to. A
+  missing file fails a required theme. Before, an app had to copy a theme's
+  licence in its own stage script.
+- `themeInputs[].sourceSubdirectory`: where in the theme's source the build
+  runs, for a repository that holds several themes (funthemes builds Gumdrop
+  from `Themes/Gumdrop`). The default build and install command then runs
+  there, with no `build.command` needed. It must be relative and can't
+  contain `..`. A missing directory fails that theme input, and changing the
+  value rebuilds rather than reusing the last result. The theme report
+  records it.
+- MSI: the payload's `metadata/gnustep-packager-theme-report.json` is now
+  formatVersion 2, as in the AppImage, with `app`, `defaults` and `search`,
+  and every theme in the payload, not only provisioned ones. Paths are
+  relative to INSTALLDIR with forward slashes. The format was agreed with
+  gnustep-themes (`docs/msi-theme-metadata.md`). There's no sidecar beside
+  the `.msi` yet.
+- Theme reports (AppImage and MSI): `defaults.store` names where the runtime
+  keeps user defaults, read from its GNUstep.conf. It's `files` (with
+  `userDefaultsDir` verbatim and `relative`), `registry` (`:REGISTRY:`), or
+  `unknown` (`source: "build-default"`). It says what the build configured;
+  whether a seed lands there belongs to validation, beside the artifact. The
+  AppImage sidecar stays at schema 1 and carries the field.
+- MSI validation, on a hosted runner: after the smoke launch, it checks
+  that the launcher's GSTheme seed landed in the store the theme report
+  names. It records the result as `themeDefaultsStore` in the MSI's
+  `metadata.json`: `kind`, `configuredPath`, `foundPath`, `verified`,
+  `checkedBy`, and the artifact's `sha256`. A miss is a warning, not a
+  failure. Off a hosted runner the check is skipped.
+
+### Changed
+
+- Internal: host-dependency planning and the MSYS2 and apt installers moved
+  from `scripts/lib/core.ps1` to `scripts/lib/host-setup.ps1`, unchanged.
+  `core.ps1` dot-sources the new file, so callers still load `core.ps1` alone.
+  [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
+  the rest of the split.
+
 ## v0.1.20
 
 ### Upgrading
