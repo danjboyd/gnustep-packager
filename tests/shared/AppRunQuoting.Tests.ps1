@@ -62,6 +62,16 @@ Describe "AppRun: shell quoting of manifest strings" {
     Invoke-GpShExpression -Expression $expression | Should -BeExactly $value
   }
 
+  It "hands defaults write the exact GNUstep literal of a quoted string default" -Skip:$IsWindows {
+    # AppRun runs: defaults write <domain> <key> <this expression>. The tool
+    # must receive the literal unchanged, or a quote in the value breaks it.
+    $entry = [pscustomobject]@{ Key = "K"; Type = "string"; Value = 'say "hi" in C:\dir\' }
+    $literal = Convert-GpPackagedDefaultToGnustepLiteral -Entry $entry
+    $literal | Should -BeExactly '"say \"hi\" in C:\\dir\\"'
+    $expression = Convert-GpAppImageValueToShellExpression -Value $literal
+    Invoke-GpShExpression -Expression $expression | Should -BeExactly $literal
+  }
+
   It "turns a null or empty value into an empty string" -Skip:$IsWindows {
     foreach ($value in @($null, "")) {
       $expression = Convert-GpAppImageValueToShellExpression -Value $value

@@ -49,10 +49,10 @@
 
 - AppImage: a backslash in an `environment` value, a launch argument or an
   app default written into AppRun reached the app doubled (`C:\a` became
-  `C:\\a`). A string default holding a quote or a backslash was
-  written wrong in the same way. An empty `environment` value no longer stops
-  the build, and text such as `__GP_TOKEN_0__` in a value is no longer replaced
-  with an AppRun root variable.
+  `C:\\a`), and a string app default holding a `"` was never seeded,
+  because `defaults write` refused the broken literal. An empty `environment`
+  value no longer stops the build, and text such as `__GP_TOKEN_0__` in a
+  value is no longer replaced with an AppRun root variable.
 
 ## v0.1.20
 
