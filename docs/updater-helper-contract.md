@@ -70,7 +70,7 @@ Example document:
   "status": "readyToApply",
   "message": "Restart to finish applying the new AppImage.",
   "updatedAt": "2026-04-06T18:45:00Z",
-  "downloadedPath": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/MyGNUstepApp-1.2.3-x86_64.AppImage",
+  "downloadedPath": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/4f1c0c1e-example/update.AppImage",
   "apply": {
     "mode": "appimage-replace",
     "currentAppImagePath": "/home/user/Applications/MyGNUstepApp.AppImage"
@@ -86,6 +86,12 @@ Example document:
 Reference fixture:
 
 - `updater/contracts/helper-state.example.json`
+
+`downloadedPath` is the helper's own choice: a new folder under
+`<workingRoot>/downloads` for each run, holding `update.msi` or
+`update.AppImage`. It doesn't use the asset's `name`, which must be a plain
+file name (no path, no `:`), or the helper refuses the update. A download that
+fails verification is deleted.
 
 A failed install keeps the installer's exit code as a number, so the app can
 say what it means:

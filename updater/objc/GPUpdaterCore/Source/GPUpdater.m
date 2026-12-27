@@ -1,6 +1,8 @@
 #import "GPUpdater.h"
 #import "GPUpdaterDownload.h"
 
+#include <string.h>
+
 static NSString * const GPUpdaterErrorDomain = @"GPUpdaterErrorDomain";
 static NSString * const GPUpdaterRuntimeConfigRelativePath = @"metadata/updates/gnustep-packager-update.json";
 static NSString * const GPUpdaterAppImageRuntimeConfigRelativePath = @"usr/metadata/updates/gnustep-packager-update.json";
@@ -259,6 +261,45 @@ GPUpdateAsset *GPUpdaterPreferredAsset(NSArray *assets, NSString *backend, NSStr
   return nil;
 }
 
+BOOL GPUpdaterIsPlainFileName(NSString *name) {
+  NSUInteger length = [name length];
+  if (length == 0 || [name isEqualToString:@"."] || [name isEqualToString:@".."]) {
+    return NO;
+  }
+
+  NSUInteger index = 0;
+  for (index = 0; index < length; index++) {
+    unichar character = [name characterAtIndex:index];
+    if (character < 0x20 || (character >= 0x7f && character < 0xa0)) {
+      return NO;
+    }
+    if (character < 0x80 && strchr("/\\:*?\"<>|", (int)character) != NULL) {
+      return NO;
+    }
+  }
+
+  // Windows drops trailing dots and spaces.
+  unichar last = [name characterAtIndex:length - 1];
+  if (last == '.' || last == ' ') {
+    return NO;
+  }
+
+  // Windows device names are reserved with any extension ("nul.msi").
+  NSString *stem = [[name componentsSeparatedByString:@"."] objectAtIndex:0];
+  stem = [[stem stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" "]] uppercaseString];
+  if ([[NSArray arrayWithObjects:@"CON", @"PRN", @"AUX", @"NUL", @"CONIN$", @"CONOUT$", nil] containsObject:stem]) {
+    return NO;
+  }
+  if ([stem length] == 4 && ([stem hasPrefix:@"COM"] || [stem hasPrefix:@"LPT"])) {
+    // The superscript digits 1, 2 and 3 count as digits here.
+    unichar digit = [stem characterAtIndex:3];
+    if ((digit >= '0' && digit <= '9') || digit == 0xb9 || digit == 0xb2 || digit == 0xb3) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 NSComparisonResult GPUpdaterCompareVersions(NSString *leftVersion, NSString *rightVersion) {
   return GPCompareVersions(leftVersion, rightVersion);
 }
@@ -308,7 +349,7 @@ static GPUpdateAsset *GPUpdateAssetFromDictionary(NSDictionary *dictionary) {
     asset.zsyncURL = GPURLFromString([zsync objectForKey:@"url"]);
   }
 
-  if ([asset.backend length] == 0 || [asset.name length] == 0 || asset.URL == nil) {
+  if ([asset.backend length] == 0 || !GPUpdaterIsPlainFileName(asset.name) || asset.URL == nil) {
     return nil;
   }
 

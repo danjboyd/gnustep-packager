@@ -20,6 +20,8 @@ extern NSString *const GPUpdaterDownloadErrorDomain;
 // The body of a small resource, such as the feed, or nil and *error.
 NSData *GPUpdaterDownloadData(NSURL *url, NSError **error);
 
-// Writes the resource to path (replacing it), streaming where it can.
+// Writes the resource to path, streaming where it can. The body goes to
+// path.part first. Fails, changing nothing, when either already exists, and
+// removes what it wrote when the download fails.
 // totalBytes, when not NULL, receives the size written.
 BOOL GPUpdaterDownloadToFile(NSURL *url, NSString *path, unsigned long long *totalBytes, NSError **error);
