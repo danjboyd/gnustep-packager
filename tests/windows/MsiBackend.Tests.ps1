@@ -402,6 +402,83 @@ Describe "MSI backend" {
       }
     }
 
+    It "searches launch.pathPrepend folders in the order they are listed" {
+      # Two folders hold a program of the same name. The app starts it by name
+      # alone, so the one that runs shows which folder the launcher's PATH has
+      # first. Each order is tried, so a fixed preference can't pass.
+      $tempRoot = Join-Path (Split-Path -Parent $script:transform.InstallRoot) ("gp-msi-path-order-" + [guid]::NewGuid().ToString("N"))
+      $previousNonInteractive = $env:GP_LAUNCHER_NONINTERACTIVE
+      $previousOutput = $env:GP_TEST_ORDER_PATH
+      try {
+        $installRoot = Join-Path $tempRoot "install"
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+        Copy-Item -Recurse -Path $script:transform.InstallRoot -Destination $installRoot
+        $launcher = Join-Path $installRoot (Split-Path -Leaf $script:transform.LauncherPath)
+        $configPath = Join-Path $installRoot (Split-Path -Leaf $script:transform.LauncherConfigPath)
+        $launch = Get-GpLaunchContract -Context $script:transformContext
+        $entryPath = Join-Path $installRoot $launch.EntryRelativePath
+        $clang = Get-GpPreferredWindowsClang
+
+        foreach ($name in @("first", "second")) {
+          $folder = Join-Path $installRoot "app\gp-order-$name"
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          $source = Join-Path $tempRoot "$name.c"
+          Set-Content -Path $source -Encoding ascii -Value @(
+            '#include <stdio.h>'
+            '#include <stdlib.h>'
+            'int wmain(void)'
+            '{'
+            '    FILE *out = _wfopen(_wgetenv(L"GP_TEST_ORDER_PATH"), L"w");'
+            '    if (out == NULL) return 1;'
+            "    fputs(`"$name`", out);"
+            '    fclose(out);'
+            '    return 0;'
+            '}'
+          )
+          & $clang -municode -mwindows -o (Join-Path $folder "gp-order-probe.exe") $source
+          Assert-GpEqual -Actual $LASTEXITCODE -Expected 0 -Message "The '$name' program should compile."
+        }
+
+        # The stand-in app: finds the program on PATH and waits for it.
+        $entrySource = Join-Path $tempRoot "entry.c"
+        Set-Content -Path $entrySource -Encoding ascii -Value @(
+          '#include <process.h>'
+          '#include <stddef.h>'
+          'int wmain(void)'
+          '{'
+          '    return _wspawnlp(_P_WAIT, L"gp-order-probe.exe", L"gp-order-probe.exe", NULL) == 0 ? 0 : 1;'
+          '}'
+        )
+        & $clang -municode -mwindows -o $entryPath $entrySource
+        Assert-GpEqual -Actual $LASTEXITCODE -Expected 0 -Message "The stand-in app should compile."
+
+        $otherLines = @(Get-Content -Path $configPath -Encoding utf8 | Where-Object { $_ -notlike "pathPrepend=*" })
+        $env:GP_LAUNCHER_NONINTERACTIVE = "1"
+        foreach ($order in @(@("first", "second"), @("second", "first"))) {
+          $prependLines = @($order | ForEach-Object { "pathPrepend=app/gp-order-$_" })
+          [System.IO.File]::WriteAllLines($configPath, [string[]]@($otherLines + $prependLines))
+          $outputPath = Join-Path $tempRoot ("ran-" + [guid]::NewGuid().ToString("N") + ".txt")
+          $env:GP_TEST_ORDER_PATH = $outputPath
+
+          $proc = Start-Process -FilePath $launcher -WorkingDirectory $installRoot -PassThru
+          Assert-GpTrue -Condition ($proc.WaitForExit(15000)) -Message "The launcher should exit."
+          Assert-GpEqual -Actual $proc.ExitCode -Expected 0 -Message "The launcher should start the app."
+          # The launcher does not wait for the app; wait for the program's report.
+          $deadline = [DateTime]::UtcNow.AddSeconds(15)
+          while (-not (Test-Path $outputPath) -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 100
+          }
+          Start-Sleep -Milliseconds 200
+          Assert-GpTrue -Condition (Test-Path $outputPath) -Message "The program should have been found on PATH."
+          Assert-GpEqual -Actual ([string](Get-Content -Raw -Path $outputPath)) -Expected $order[0] -Message "With pathPrepend listing $($order -join ', then '), the first folder's program should run."
+        }
+      } finally {
+        $env:GP_LAUNCHER_NONINTERACTIVE = $previousNonInteractive
+        $env:GP_TEST_ORDER_PATH = $previousOutput
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tempRoot
+      }
+    }
+
     It "writes a bundled notice report from compliance entries" {
       $noticeText = Get-Content -Raw -Path $script:transform.NoticeReportPath
 
