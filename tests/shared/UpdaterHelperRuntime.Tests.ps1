@@ -256,7 +256,9 @@ Describe "Updater helper runtime" {
         [string]$ReleaseVersion = "1.2.3",
         [string]$CurrentVersion = "1.2.2",
         [string]$Channel = "stable",
-        [string]$Platform = "windows-x64"
+        [string]$Platform = "windows-x64",
+        [string]$AssetName = "MyGNUstepApp-1.2.3.msi",
+        [string]$FeedSha256
       )
 
       $root = New-GpTestRoot
@@ -271,9 +273,9 @@ Describe "Updater helper runtime" {
           backend = "msi"
           platform = $Platform
           kind = "msi"
-          name = "MyGNUstepApp-1.2.3.msi"
+          name = $AssetName
           url = ([System.Uri]::new($assetPath)).AbsoluteUri
-          sha256 = (Get-FileHash -Algorithm SHA256 -Path $assetPath).Hash.ToLowerInvariant()
+          sha256 = $(if ($FeedSha256) { $FeedSha256 } else { (Get-FileHash -Algorithm SHA256 -Path $assetPath).Hash.ToLowerInvariant() })
         }
         if ($EdSignature) { $asset["edSignature"] = $EdSignature }
         if ($VersionSignature) { $asset["versionSignature"] = $VersionSignature }
@@ -287,7 +289,7 @@ Describe "Updater helper runtime" {
           execution = [ordered]@{ stateFile = $statePath; workingRoot = $workingRoot }
         } | ConvertTo-Json -Depth 8))
         $result = Invoke-GpTestTool -FilePath $script:helperPath -ArgumentList @("--mode", "prepare", "--plan", $planPath, "--state-file", $statePath)
-        return [pscustomobject]@{ State = (Get-GpJsonFile -Path $statePath); ExitCode = $result.ExitCode; Downloaded = (Test-Path (Join-Path $workingRoot "downloads/MyGNUstepApp-1.2.3.msi")) }
+        return [pscustomobject]@{ State = (Get-GpJsonFile -Path $statePath); ExitCode = $result.ExitCode; Downloaded = (@(Get-ChildItem -Path $workingRoot -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0) }
       } finally {
         Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
       }
@@ -399,6 +401,35 @@ Describe "Updater helper runtime" {
     Assert-GpTrue -Condition (-not $result.Downloaded) -Message "The refused download should be deleted."
   }
 
+  It "refuses and deletes a download whose SHA-256 isn't the signed one" {
+    if ($null -eq $script:helperPath) {
+      Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
+      return
+    }
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $signedSha256 = [System.Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($script:msiPayload))).ToLowerInvariant()
+    $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -Payload "another file" -FeedSha256 $signedSha256
+    Assert-GpEqual -Actual $result.State["status"] -Expected "failed" -Message "Another file must be refused."
+    Assert-GpEqual -Actual $result.State["message"] -Expected "Downloaded update failed verification." -Message "It should get as far as checking the download."
+    Assert-GpTrue -Condition (-not $result.Downloaded) -Message "The refused download should be deleted."
+  }
+
+  It "refuses an asset name that isn't a plain file name: <Name>" -TestCases @(
+    @{ Name = "folder/app.msi" }, @{ Name = "folder\app.msi" }, @{ Name = "app.msi:stream" }, @{ Name = ".." }, @{ Name = "nul.msi" }, @{ Name = "app.msi." }
+  ) {
+    param([string]$Name)
+    if ($null -eq $script:helperPath) {
+      Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
+      return
+    }
+
+    $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -AssetName $Name
+    Assert-GpEqual -Actual $result.State["status"] -Expected "failed" -Message "The name must be refused."
+    Assert-GpMatch -Actual (Get-GpTestStateError -State $result.State) -Pattern "file name is not valid" -Message "The refusal should name the file name."
+    Assert-GpTrue -Condition (-not $result.Downloaded) -Message "The helper should refuse before downloading."
+  }
+
   It "accepts a newer release whose version signature matches" {
     if ($null -eq $script:helperPath) {
       Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
@@ -407,6 +438,7 @@ Describe "Updater helper runtime" {
 
     $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature
     Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "A correctly signed newer release should be prepared ($(Get-GpTestStateError -State $result.State))."
+    Assert-GpMatch -Actual $result.State["downloadedPath"] -Pattern "[\\/]downloads[\\/][^\\/]+[\\/]update\.msi$" -Message "The download should be in a folder of its own, under the helper's name."
   }
 
   It "refuses a validly signed older payload offered as a newer version (rollback)" {
