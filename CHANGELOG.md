@@ -266,8 +266,10 @@ change, but some checks are stricter. Before you upgrade, check these:
   the rest of the split.
 - MSI: the launcher now searches `launch.pathPrepend` folders in the order
   listed, as the AppImage does. Before, the last one listed was searched first.
-  This matters only if a manifest lists more than one folder and the same
-  program or DLL is in several of them.
+  **Compatibility:** this matters only if a manifest lists more than one folder
+  and the same program or DLL is in several of them. Such a package now finds
+  the first folder's copy; to keep the old result, reverse the list. See
+  [docs/msi-launcher-design.md](docs/msi-launcher-design.md#path-order).
 
 ### Fixed
 

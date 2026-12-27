@@ -104,7 +104,9 @@ Important fields:
   terminal or a file manager. `{@callerDirectory}` is Linux (AppImage) only:
   set it under `platformOverrides.linux.launch.workingDirectory`, and keep a
   package directory in `launch.workingDirectory` for Windows and macOS.
-- `pathPrepend`
+- `pathPrepend`: folders put in front of `PATH`. The first one listed is
+  searched first, on Windows (MSI) and Linux (AppImage). See
+  [MSI search order change](msi-launcher-design.md#path-order).
 - `resourceRoots`
 - `env`
 
