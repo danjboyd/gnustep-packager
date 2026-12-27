@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.1.21
+
+### Upgrading
+Change `@v0.1.20` to `@v0.1.21` in your `uses:` lines, then rebuild and
+release your app if it uses the packager's updater. Installed copies get the
+fix only when their users update.
+
+### Security
+- `gp-update-helper` keeps each download in a new folder of its own, under a
+  name it chooses, and refuses an update whose asset name isn't a plain file
+  name. A refused download is deleted.
+
+### Changed
+- `GPUpdaterDownloadToFile()` fails when its destination already exists,
+  instead of replacing it.
+- An AppImage left for manual installation is named `update.AppImage`.
+
 ## v0.1.20
 
 ### Upgrading
