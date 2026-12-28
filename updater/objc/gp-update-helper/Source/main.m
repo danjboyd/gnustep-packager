@@ -276,6 +276,60 @@ static BOOL GPHelperCopyURLToPath(NSURL *url, NSString *destinationPath, NSStrin
   return YES;
 }
 
+// The suffix a downloaded update needs, from the backend: msiexec and the
+// desktop both go by it. Nil for a backend the helper can't install.
+static NSString *GPHelperPayloadSuffix(NSString *backend) {
+  if ([backend isEqualToString:@"msi"]) {
+    return @"msi";
+  }
+  if ([backend isEqualToString:@"appimage"]) {
+    return @"AppImage";
+  }
+  return nil;
+}
+
+// Where this run keeps its download: a folder of its own under
+// <workingRoot>/downloads, and a fixed file name in it. Nothing in the path
+// comes from the feed. Only names the path; GPHelperCreateStagingDirectory
+// creates the folder.
+static NSString *GPHelperStagedPayloadPath(NSString *workingRoot, NSString *suffix) {
+  NSString *directory = [[workingRoot stringByAppendingPathComponent:@"downloads"]
+    stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
+  return [[directory stringByAppendingPathComponent:@"update"] stringByAppendingPathExtension:suffix];
+}
+
+// Creates the folder for payloadPath, private to the user. Fails when it
+// already exists.
+static BOOL GPHelperCreateStagingDirectory(NSString *payloadPath, NSError **error) {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  NSString *directory = [payloadPath stringByDeletingLastPathComponent];
+  NSDictionary *attributes = [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0700] forKey:NSFilePosixPermissions];
+  [fileManager createDirectoryAtPath:[directory stringByDeletingLastPathComponent]
+         withIntermediateDirectories:YES
+                          attributes:nil
+                               error:NULL];
+  if ([fileManager fileExistsAtPath:directory] ||
+      ![fileManager createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:attributes error:NULL]) {
+    if (error != NULL) {
+      *error = GPHelperSimpleError(9, @"The folder for the download could not be created.");
+    }
+    return NO;
+  }
+  return YES;
+}
+
+// Removes a refused download and the folder this run made for it. The
+// folder stays if anything else is in it.
+static void GPHelperDiscardStagedPayload(NSString *payloadPath) {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  NSString *directory = [payloadPath stringByDeletingLastPathComponent];
+  [fileManager removeItemAtPath:payloadPath error:NULL];
+  NSArray *remaining = [fileManager contentsOfDirectoryAtPath:directory error:NULL];
+  if (remaining != nil && [remaining count] == 0) {
+    [fileManager removeItemAtPath:directory error:NULL];
+  }
+}
+
 static NSString *GPHelperSHA256ForFile(NSString *path) {
 #if defined(_WIN32)
   NSString *toolPath = GPHelperSystemExecutable(@"certutil.exe");
@@ -749,8 +803,7 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   NSString *channel = GPHelperStringValue([package objectForKey:@"channel"]);
   NSString *workingRoot = GPHelperStringValue([execution objectForKey:@"workingRoot"]);
   NSString *currentAppImagePath = GPHelperStringValue([linuxInfo objectForKey:@"currentAppImagePath"]);
-  NSString *downloadRoot = [workingRoot stringByAppendingPathComponent:@"downloads"];
-  NSString *downloadedPath = [downloadRoot stringByAppendingPathComponent:assetName];
+  NSString *payloadSuffix = GPHelperPayloadSuffix(backend);
 
   GPHelperUpdateState(statePath, GPHelperStatusPreparing, @"Preparing update...", nil, nil, nil, nil);
 
@@ -787,6 +840,25 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
     }
   }
 
+  // The download doesn't use the feed's name, but a name that isn't a plain
+  // file name is no real release's.
+  {
+    NSString *refusal = nil;
+    if (!GPUpdaterIsPlainFileName(assetName)) {
+      refusal = @"The update's file name is not valid.";
+    } else if (payloadSuffix == nil) {
+      refusal = @"The update is of a kind this helper can't install.";
+    } else if ([workingRoot length] == 0) {
+      refusal = @"The update plan has no working folder.";
+    }
+    if (refusal != nil) {
+      NSDictionary *errorDictionary = [NSDictionary dictionaryWithObjectsAndKeys:refusal, @"message", nil];
+      GPHelperUpdateState(statePath, GPHelperStatusFailed, @"The update was refused.", nil, nil, nil, errorDictionary);
+      return 1;
+    }
+  }
+  NSString *downloadedPath = GPHelperStagedPayloadPath(workingRoot, payloadSuffix);
+
   if (dryRun) {
     NSString *applyMode = [backend isEqualToString:@"msi"] ? @"msi-install" : @"appimage-replace";
     if ([backend isEqualToString:@"appimage"] && ![[NSFileManager defaultManager] isWritableFileAtPath:[currentAppImagePath stringByDeletingLastPathComponent]]) {
@@ -809,7 +881,17 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   }
 
   NSError *error = nil;
+  if (!GPHelperCreateStagingDirectory(downloadedPath, &error)) {
+    NSDictionary *errorDictionary = [NSDictionary dictionaryWithObjectsAndKeys:
+      [error localizedDescription], @"message",
+      nil
+    ];
+    GPHelperUpdateState(statePath, GPHelperStatusFailed, @"Update download failed.", nil, nil, nil, errorDictionary);
+    return 1;
+  }
+
   if (!GPHelperCopyURLToPath([NSURL URLWithString:assetURLString], downloadedPath, statePath, &error)) {
+    GPHelperDiscardStagedPayload(downloadedPath);
     NSDictionary *errorDictionary = [NSDictionary dictionaryWithObjectsAndKeys:
       [error localizedDescription], @"message",
       nil
@@ -819,16 +901,17 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   }
 
   if (!GPHelperVerifySHA256(downloadedPath, sha256, &error)) {
+    GPHelperDiscardStagedPayload(downloadedPath);
     NSDictionary *errorDictionary = [NSDictionary dictionaryWithObjectsAndKeys:
       [error localizedDescription], @"message",
       nil
     ];
-    GPHelperUpdateState(statePath, GPHelperStatusFailed, @"Downloaded update failed verification.", nil, nil, downloadedPath, errorDictionary);
+    GPHelperUpdateState(statePath, GPHelperStatusFailed, @"Downloaded update failed verification.", nil, nil, nil, errorDictionary);
     return 1;
   }
 
   if (!GPHelperVerifyEdSignature(downloadedPath, edSignature, publicEDKey, &error)) {
-    [[NSFileManager defaultManager] removeItemAtPath:downloadedPath error:NULL];
+    GPHelperDiscardStagedPayload(downloadedPath);
     NSDictionary *errorDictionary = [NSDictionary dictionaryWithObjectsAndKeys:
       [error localizedDescription], @"message",
       nil

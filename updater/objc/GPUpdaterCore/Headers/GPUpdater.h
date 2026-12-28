@@ -114,6 +114,12 @@ extern GPUpdateAsset *GPUpdaterPreferredAsset(NSArray *assets, NSString *backend
 // it, or nil when it isn't one.
 extern GPUpdateRelease *GPUpdaterReleaseFromDictionary(NSDictionary *dictionary);
 
+// Whether name is a plain file name on every platform: no path separator or
+// ':', not "." or "..", no control character or character Windows forbids, no
+// trailing dot or space, and not a Windows device name such as "NUL". An
+// asset with any other name is not read from a feed, and the helper refuses it.
+extern BOOL GPUpdaterIsPlainFileName(NSString *name);
+
 // Orders two version strings the way the updater decides what is newer:
 // numeric dotted base versions, then pre-release identifiers (1.2.3-beta.1).
 extern NSComparisonResult GPUpdaterCompareVersions(NSString *leftVersion, NSString *rightVersion);

@@ -20,25 +20,34 @@ static NSError *GPDownloadError(NSInteger code, NSString *description) {
                          userInfo:[NSDictionary dictionaryWithObject:description forKey:NSLocalizedDescriptionKey]];
 }
 
-// Opens path for writing, empty. Returns nil if it can't.
+// Whether anything is at path, including a symbolic link to nothing.
+static BOOL GPDownloadPathIsTaken(NSString *path) {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  return [fileManager fileExistsAtPath:path] || [fileManager attributesOfItemAtPath:path error:NULL] != nil;
+}
+
+// Creates path and opens it for writing. Returns nil, leaving nothing
+// behind, if it can't. The caller has checked that path isn't taken.
 static NSFileHandle *GPDownloadOpenForWriting(NSString *path) {
   NSFileManager *fileManager = [NSFileManager defaultManager];
   [fileManager createDirectoryAtPath:[path stringByDeletingLastPathComponent]
          withIntermediateDirectories:YES
                           attributes:nil
                                error:NULL];
-  [fileManager removeItemAtPath:path error:NULL];
   if (![fileManager createFileAtPath:path contents:[NSData data] attributes:nil]) {
     return nil;
   }
-  return [NSFileHandle fileHandleForWritingAtPath:path];
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+  if (handle == nil) {
+    [fileManager removeItemAtPath:path error:NULL];
+  }
+  return handle;
 }
 
-// Moves the finished download into place.
+// Moves the finished download into place, never over something else.
 static BOOL GPDownloadMoveIntoPlace(NSString *partialPath, NSString *path, NSError **error) {
   NSFileManager *fileManager = [NSFileManager defaultManager];
-  [fileManager removeItemAtPath:path error:NULL];
-  if (![fileManager moveItemAtPath:partialPath toPath:path error:NULL]) {
+  if (GPDownloadPathIsTaken(path) || ![fileManager moveItemAtPath:partialPath toPath:path error:NULL]) {
     [fileManager removeItemAtPath:partialPath error:NULL];
     if (error != NULL) {
       *error = GPDownloadError(GPUpdaterDownloadErrorWriteFailed, @"The download could not be moved into place.");
@@ -190,6 +199,13 @@ BOOL GPUpdaterDownloadToFile(NSURL *url, NSString *path, unsigned long long *tot
     return NO;
   }
 
+  if ([path length] == 0 || GPDownloadPathIsTaken(path) || GPDownloadPathIsTaken(partialPath)) {
+    if (error != NULL) {
+      *error = GPDownloadError(GPUpdaterDownloadErrorWriteFailed, @"The download's destination already exists.");
+    }
+    return NO;
+  }
+
 #if defined(_WIN32)
   if (![url isFileURL]) {
     NSFileHandle *handle = GPDownloadOpenForWriting(partialPath);
@@ -225,7 +241,9 @@ BOOL GPUpdaterDownloadToFile(NSURL *url, NSString *path, unsigned long long *tot
     [handle closeFile];
   }
   if (!written) {
-    [[NSFileManager defaultManager] removeItemAtPath:partialPath error:NULL];
+    if (handle != nil) {
+      [[NSFileManager defaultManager] removeItemAtPath:partialPath error:NULL];
+    }
     if (error != NULL) {
       *error = GPDownloadError(GPUpdaterDownloadErrorWriteFailed, @"The download could not be written to disk.");
     }
