@@ -38,6 +38,11 @@
 // update is still being applied.
 + (instancetype)outcomeInDirectory:(NSString *)directory;
 
+// Removes the helper's downloads from its state directory when this outcome
+// is final: installed or failed. Any other outcome leaves them, as something
+// may still be using them. Call it at launch, before checking for updates.
+- (void)removeFinishedDownloadsInDirectory:(NSString *)directory;
+
 // Forgets the request and the helper's state, once the outcome is dealt
 // with.
 + (void)clearDirectory:(NSString *)directory;

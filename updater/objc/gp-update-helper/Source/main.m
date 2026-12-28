@@ -198,6 +198,17 @@ static NSString *GPHelperFindExecutable(NSArray *candidateNames) {
   return nil;
 }
 
+// A tool's output as text. Windows tools such as certutil print paths in the
+// ANSI code page, so output that isn't UTF-8 is read as Latin-1, which takes
+// any bytes: a path may look wrong, but the ASCII around it survives.
+static NSString *GPHelperToolText(NSData *data) {
+  NSString *text = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+  if (text == nil) {
+    text = [[[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] autorelease];
+  }
+  return text != nil ? text : @"";
+}
+
 static NSDictionary *GPHelperRunTask(NSString *launchPath, NSArray *arguments) {
   NSTask *task = [[[NSTask alloc] init] autorelease];
   NSPipe *stdoutPipe = [NSPipe pipe];
@@ -221,14 +232,8 @@ static NSDictionary *GPHelperRunTask(NSString *launchPath, NSArray *arguments) {
 
   NSData *stdoutData = [[stdoutPipe fileHandleForReading] readDataToEndOfFile];
   NSData *stderrData = [[stderrPipe fileHandleForReading] readDataToEndOfFile];
-  NSString *stdoutText = [[[NSString alloc] initWithData:stdoutData encoding:NSUTF8StringEncoding] autorelease];
-  NSString *stderrText = [[[NSString alloc] initWithData:stderrData encoding:NSUTF8StringEncoding] autorelease];
-  if (stdoutText == nil) {
-    stdoutText = @"";
-  }
-  if (stderrText == nil) {
-    stderrText = @"";
-  }
+  NSString *stdoutText = GPHelperToolText(stdoutData);
+  NSString *stderrText = GPHelperToolText(stderrData);
 
   return [NSDictionary dictionaryWithObjectsAndKeys:
     [NSNumber numberWithInt:[task terminationStatus]], @"exitCode",
@@ -330,6 +335,23 @@ static void GPHelperDiscardStagedPayload(NSString *payloadPath) {
   }
 }
 
+// The SHA-256 in a hashing tool's output, in lower case: the first line that
+// starts with one. sha256sum and shasum put the file name after it; certutil
+// gives it a line of its own, after one that names the file.
+static NSString *GPHelperSHA256InText(NSString *text) {
+  NSCharacterSet *notHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
+  NSEnumerator *enumerator = [[text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] objectEnumerator];
+  NSString *line = nil;
+  while ((line = [enumerator nextObject]) != nil) {
+    NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSString *word = [[trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] objectAtIndex:0];
+    if ([word length] == 64 && [word rangeOfCharacterFromSet:notHex].location == NSNotFound) {
+      return [word lowercaseString];
+    }
+  }
+  return nil;
+}
+
 static NSString *GPHelperSHA256ForFile(NSString *path) {
 #if defined(_WIN32)
   NSString *toolPath = GPHelperSystemExecutable(@"certutil.exe");
@@ -338,16 +360,6 @@ static NSString *GPHelperSHA256ForFile(NSString *path) {
   }
 
   NSDictionary *result = GPHelperRunTask(toolPath, [NSArray arrayWithObjects:@"-hashfile", path, @"SHA256", nil]);
-  NSString *stdoutText = GPHelperStringValue([result objectForKey:@"stdout"]);
-  NSArray *lines = [stdoutText componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
-  NSEnumerator *enumerator = [lines objectEnumerator];
-  NSString *line = nil;
-  while ((line = [enumerator nextObject]) != nil) {
-    NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([trimmed length] == 64) {
-      return [trimmed lowercaseString];
-    }
-  }
 #else
   NSString *toolPath = GPHelperFindExecutable([NSArray arrayWithObjects:@"sha256sum", @"shasum", nil]);
   if ([toolPath length] == 0) {
@@ -362,17 +374,9 @@ static NSString *GPHelperSHA256ForFile(NSString *path) {
   }
 
   NSDictionary *result = GPHelperRunTask(toolPath, arguments);
-  NSString *stdoutText = GPHelperStringValue([result objectForKey:@"stdout"]);
-  NSArray *parts = [stdoutText componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-  if ([parts count] > 0) {
-    NSString *value = [[parts objectAtIndex:0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([value length] == 64) {
-      return [value lowercaseString];
-    }
-  }
 #endif
 
-  return nil;
+  return GPHelperSHA256InText(GPHelperStringValue([result objectForKey:@"stdout"]));
 }
 
 static BOOL GPHelperVerifySHA256(NSString *path, NSString *expectedSHA256, NSError **error) {

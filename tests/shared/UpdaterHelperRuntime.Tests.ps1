@@ -258,12 +258,13 @@ Describe "Updater helper runtime" {
         [string]$Channel = "stable",
         [string]$Platform = "windows-x64",
         [string]$AssetName = "MyGNUstepApp-1.2.3.msi",
-        [string]$FeedSha256
+        [string]$FeedSha256,
+        [string]$WorkingFolder = "work"
       )
 
       $root = New-GpTestRoot
       try {
-        $workingRoot = Join-Path $root "work"
+        $workingRoot = Join-Path $root $WorkingFolder
         Ensure-GpDirectory -Path $workingRoot | Out-Null
         $assetPath = Join-Path $root "MyGNUstepApp-1.2.3.msi"
         [System.IO.File]::WriteAllText($assetPath, $Payload)
@@ -439,6 +440,17 @@ Describe "Updater helper runtime" {
     $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature
     Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "A correctly signed newer release should be prepared ($(Get-GpTestStateError -State $result.State))."
     Assert-GpMatch -Actual $result.State["downloadedPath"] -Pattern "[\\/]downloads[\\/][^\\/]+[\\/]update\.msi$" -Message "The download should be in a folder of its own, under the helper's name."
+  }
+
+  # certutil prints the path in Windows' ANSI code page, which isn't UTF-8.
+  It "verifies a download in a folder with a non-ASCII name" {
+    if ($null -eq $script:helperPath) {
+      Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
+      return
+    }
+
+    $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -WorkingFolder ("J" + [char]0x00FC + "rgen")
+    Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "The download should be hashed and prepared ($(Get-GpTestStateError -State $result.State))."
   }
 
   It "refuses a validly signed older payload offered as a newer version (rollback)" {
@@ -703,6 +715,35 @@ Describe "Updater helper runtime" {
       $outcome = Get-GpTestOutcome -Directory $root
       Assert-GpTrue -Condition ($null -ne $outcome -and -not [bool]$outcome["failed"]) -Message "A completed install is an outcome, not a failure."
       Assert-GpTrue -Condition (-not $outcome.Contains("failureReason")) -Message "A completed install has no failure reason."
+    } finally {
+      Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    }
+  }
+
+  It "removes the downloads at launch once an install has finished: <Status>" -TestCases @(
+    @{ Status = "completed"; Kept = $false }
+    @{ Status = "failed"; Kept = $false }
+    @{ Status = "applying"; Kept = $true }
+    @{ Status = "readyToApply"; Kept = $true }
+    @{ Status = "downloading"; Kept = $true }
+  ) {
+    param([string]$Status, [bool]$Kept)
+
+    if ($null -eq $script:probePath) {
+      Set-ItResult -Skipped -Because "it needs GPUpdaterCore built here, which happens only off Windows"
+      return
+    }
+
+    $root = New-GpTestRoot
+    try {
+      $download = Join-Path $root "downloads/run/update.msi"
+      Ensure-GpDirectory -Path (Split-Path -Parent $download) | Out-Null
+      [System.IO.File]::WriteAllText($download, "x")
+      Invoke-GpTestTool -FilePath $script:probePath -ArgumentList @("record", $root, "1.2.3", "msi", "https://example.invalid/a.msi") | Out-Null
+      [System.IO.File]::WriteAllText((Join-Path $root "update-state.json"), (@{ formatVersion = 1; status = $Status } | ConvertTo-Json))
+      $result = Invoke-GpTestTool -FilePath $script:probePath -ArgumentList @("remove-downloads", $root)
+      Assert-GpEqual -Actual $result.ExitCode -Expected 0 -Message "The probe should succeed."
+      Assert-GpEqual -Actual (Test-Path $download) -Expected $Kept -Message "Whether the download is kept after '$Status'."
     } finally {
       Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
     }
