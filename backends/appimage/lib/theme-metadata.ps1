@@ -766,7 +766,7 @@ function New-GpThemeReport {
 
   return [ordered]@{
     formatVersion = 2
-    generatedAt = $(if ($ExistingReport -is [System.Collections.IDictionary] -and $ExistingReport.Contains("generatedAt")) { $ExistingReport["generatedAt"] } else { (Get-Date).ToUniversalTime().ToString("o") })
+    generatedAt = $(if ($ExistingReport -is [System.Collections.IDictionary] -and $ExistingReport.Contains("generatedAt")) { $ExistingReport["generatedAt"] } else { Get-GpPackagedReportTime })
     package = [ordered]@{ id = [string]$Package["id"]; name = [string]$Package["name"]; version = [string]$Package["version"] }
     app = $app
     defaults = $defaults

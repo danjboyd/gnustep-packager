@@ -6234,6 +6234,21 @@ function Convert-GpPathToRelative {
   return ([System.Uri]::UnescapeDataString($baseUri.MakeRelativeUri($pathUri).ToString()) -replace "/", [System.IO.Path]::DirectorySeparatorChar)
 }
 
+# The date for a file that goes into the package. SOURCE_DATE_EPOCH, when set,
+# replaces the current time, so two builds of the same files can match.
+function Get-GpPackagedReportTime {
+  $epoch = [string]$env:SOURCE_DATE_EPOCH
+  if ([string]::IsNullOrWhiteSpace($epoch)) {
+    return (Get-Date).ToUniversalTime().ToString("o")
+  }
+
+  $seconds = [long]0
+  if (-not [long]::TryParse($epoch, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$seconds) -or $seconds -gt 253402300799) {
+    throw "SOURCE_DATE_EPOCH must be a whole number of seconds since 1970-01-01, not '$epoch'."
+  }
+  return [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime.ToString("o")
+}
+
 function Write-GpThemePayloadReport {
   param(
     [Parameter(Mandatory = $true)]
@@ -6280,7 +6295,7 @@ function Write-GpThemePayloadReport {
 
   $document = [ordered]@{
     formatVersion = 1
-    generatedAt = (Get-Date).ToString("o")
+    generatedAt = Get-GpPackagedReportTime
     package = [ordered]@{
       id = [string]$Context.Manifest["package"]["id"]
       name = [string]$Context.Manifest["package"]["name"]
