@@ -1,6 +1,7 @@
 // Drives GPUpdaterApplyOutcome for tests/shared/UpdaterHelperRuntime.Tests.ps1:
 //   apply-outcome-probe record <directory> <version> <backend> <url>
 //   apply-outcome-probe outcome <directory>    (prints JSON, or null)
+//   apply-outcome-probe remove-downloads <directory>
 //   apply-outcome-probe clear <directory>
 //   apply-outcome-probe describe <msiexec exit code>
 #import <Foundation/Foundation.h>
@@ -49,12 +50,14 @@ int main(int argc, const char *argv[]) {
       NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
       GPProbePrint([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease]);
     }
+  } else if ([command isEqualToString:@"remove-downloads"] && argc == 3) {
+    [[GPUpdaterApplyOutcome outcomeInDirectory:argument] removeFinishedDownloadsInDirectory:argument];
   } else if ([command isEqualToString:@"clear"] && argc == 3) {
     [GPUpdaterApplyOutcome clearDirectory:argument];
   } else if ([command isEqualToString:@"describe"] && argc == 3) {
     GPProbePrint(GPUpdaterDescribeMSIExitCode([argument integerValue]));
   } else {
-    fprintf(stderr, "usage: apply-outcome-probe record|outcome|clear|describe ...\n");
+    fprintf(stderr, "usage: apply-outcome-probe record|outcome|remove-downloads|clear|describe ...\n");
     status = 2;
   }
 
