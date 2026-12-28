@@ -45,8 +45,13 @@
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
-### Fixed
+## v0.1.22
 
+### Upgrading
+Change `@v0.1.21` to `@v0.1.22` in your `uses:` lines, then rebuild and
+release your app if it uses the packager's updater.
+
+### Fixed
 - Updater, Windows: an update no longer fails with "could not be hashed" when
   the user's profile path has a non-ASCII letter, such as `C:\Users\Jürgen`.
   Installed copies with this fault can't update in the app, so those users
