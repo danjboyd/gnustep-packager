@@ -35,8 +35,7 @@
 + (void)removeRequestInDirectory:(NSString *)directory;
 
 // The outcome of the recorded request, or nil when there is none or the
-// update is still being applied. For a short time after the request, that
-// includes an update the helper hasn't started on yet.
+// update is still being applied.
 + (instancetype)outcomeInDirectory:(NSString *)directory;
 
 // Removes the helper's downloads from its state directory when this outcome

@@ -103,6 +103,14 @@ static BOOL GPApplyOutcomeProcessIsRunning(int pid) {
 #endif
 }
 
+// Whether the app asked for an install so recently that the helper may not
+// have started on it yet.
+static BOOL GPApplyOutcomeRequestIsRecent(NSString *directory) {
+  NSString *path = [directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName];
+  NSDate *requested = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL] fileModificationDate];
+  return requested != nil && fabs([requested timeIntervalSinceNow]) < GPApplyOutcomeStartGrace;
+}
+
 typedef enum {
   GPApplyOutcomeLockTaken,
   // Another process kept it for two seconds.
@@ -280,14 +288,6 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   if ([status length] == 0) {
     status = @"unknown";
   }
-  // About to be applied: the app has only just quit for it.
-  if (![status isEqualToString:@"completed"] && ![status isEqualToString:@"failed"]) {
-    NSString *requestPath = [directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName];
-    NSDate *requested = [[[NSFileManager defaultManager] attributesOfItemAtPath:requestPath error:NULL] fileModificationDate];
-    if (requested != nil && fabs([requested timeIntervalSinceNow]) < GPApplyOutcomeStartGrace) {
-      return nil;
-    }
-  }
 
   GPUpdaterApplyOutcome *outcome = [[[self alloc] init] autorelease];
   [outcome setStatus:status];
@@ -432,7 +432,10 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   GPUpdaterApplyOutcome *failure = nil;
   if (![self isDirectoryOwnedByAnotherProcess:directory]) {
     GPUpdaterApplyOutcome *outcome = [self outcomeInDirectory:directory];
-    if (outcome != nil) {
+    BOOL finished = [outcome failed] || [[outcome status] isEqualToString:@"completed"];
+    if (outcome != nil && !finished && GPApplyOutcomeRequestIsRecent(directory)) {
+      // About to be applied: the app has only just quit for it.
+    } else if (outcome != nil) {
       // Each run downloads to a folder of its own, so nothing else removes it.
       [outcome removeFinishedDownloadsInDirectory:directory];
       if ([outcome failed]) {
