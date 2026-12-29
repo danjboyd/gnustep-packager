@@ -718,6 +718,8 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
     return;
   }
 
+  // Each run downloads to a folder of its own, so nothing else removes it.
+  [outcome removeFinishedDownloadsInDirectory:stateRoot];
   if (![outcome failed]) {
     [GPUpdaterApplyOutcome clearDirectory:stateRoot];
     return;

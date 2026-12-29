@@ -179,6 +179,13 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   return outcome;
 }
 
+- (void)removeFinishedDownloadsInDirectory:(NSString *)directory {
+  if ([directory length] == 0 || !([self failed] || [[self status] isEqualToString:@"completed"])) {
+    return;
+  }
+  [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:@"downloads"] error:NULL];
+}
+
 + (void)clearDirectory:(NSString *)directory {
   if ([directory length] == 0) {
     return;
