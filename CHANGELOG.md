@@ -49,6 +49,14 @@
 - Updater: opening another window of an app that runs a process for each
   window no longer deletes an update the first window has ready to install, or
   has just quit to install.
+- `scripts/run-packaging-pipeline.ps1` now fails when the manifest is invalid.
+  Before, it printed the problems, ran no step and still exited 0 under
+  `pwsh -File`, so an old package in the output folder could pass for a new
+  one. A failed build, stage, package or validation step already stopped it.
+  If your own PowerShell script calls `scripts/gnustep-packager.ps1` directly
+  (`& gnustep-packager.ps1 ...`), an invalid manifest now throws an error that
+  stops your script, instead of setting `$LASTEXITCODE` to 1. Catch the error
+  if you want to go on. Run with `pwsh -File`, it still exits 1.
 
 ## v0.1.22
 

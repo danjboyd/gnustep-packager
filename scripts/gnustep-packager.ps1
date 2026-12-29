@@ -28,7 +28,9 @@ if ($issues.Count -gt 0) {
   foreach ($issue in $issues) {
     Write-Host "  - $issue"
   }
-  exit 1
+  # Thrown, not "exit 1": run-packaging-pipeline.ps1 runs this script inside its
+  # own process, where exit ends only this script and the pipeline goes on.
+  throw "Manifest validation failed with $($issues.Count) issue(s): $($context.ManifestPath)"
 }
 
 $summary = Get-GpManifestSummary -Manifest $manifestData
