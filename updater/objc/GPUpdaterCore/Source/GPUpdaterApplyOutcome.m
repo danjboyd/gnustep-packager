@@ -1,8 +1,25 @@
 #import "GPUpdaterApplyOutcome.h"
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+#endif
 
 static NSString * const GPApplyOutcomeRequestFileName = @"apply-request.json";
 static NSString * const GPApplyOutcomeStateFileName = @"update-state.json";
 static NSString * const GPApplyOutcomePlanFileName = @"update-plan.json";
+static NSString * const GPApplyOutcomeLockFileName = @"update.lock";
+
+// How long after the app quits to install an update the helper may take to
+// start on it. Longer than the two minutes the helper waits for the quit.
+static const NSTimeInterval GPApplyOutcomeStartGrace = 150.0;
 
 static NSString *GPApplyOutcomeStringValue(id value) {
   return [value isKindOfClass:[NSString class]] ? value : nil;
@@ -19,6 +36,147 @@ static NSDictionary *GPApplyOutcomeLoadJSON(NSString *path) {
   }
   id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
   return GPApplyOutcomeDictionaryValue(object);
+}
+
+// When a process started, in the system's own units, so that a process ID
+// used again by another process is noticed. nil when it can't be read.
+static NSString *GPApplyOutcomeStartOfProcess(int pid) {
+#if defined(_WIN32)
+  NSString *start = nil;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+  if (process != NULL) {
+    FILETIME created, exited, kernel, user;
+    if (GetProcessTimes(process, &created, &exited, &kernel, &user)) {
+      start = [NSString stringWithFormat:@"%lu.%lu", (unsigned long)created.dwHighDateTime, (unsigned long)created.dwLowDateTime];
+    }
+    CloseHandle(process);
+  }
+  return start;
+#elif defined(__APPLE__)
+  struct kinfo_proc info;
+  size_t size = sizeof(info);
+  int name[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+  if (sysctl(name, 4, &info, &size, NULL, 0) != 0 || size == 0) {
+    return nil;
+  }
+  return [NSString stringWithFormat:@"%ld.%ld", (long)info.kp_proc.p_starttime.tv_sec, (long)info.kp_proc.p_starttime.tv_usec];
+#elif defined(__linux__)
+  // The 22nd field. The second is the program's name in parentheses, which
+  // can hold spaces and parentheses itself, so count from the last ")".
+  char path[64];
+  char text[1024];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  FILE *file = fopen(path, "r");
+  if (file == NULL) {
+    return nil;
+  }
+  size_t length = fread(text, 1, sizeof(text) - 1, file);
+  fclose(file);
+  text[length] = '\0';
+  char *field = strrchr(text, ')');
+  int index;
+  for (index = 2; field != NULL && index < 22; index++) {
+    field = strchr(field + 1, ' ');
+  }
+  unsigned long long start = 0;
+  if (field == NULL || sscanf(field, " %llu", &start) != 1) {
+    return nil;
+  }
+  return [NSString stringWithFormat:@"%llu", start];
+#else
+  (void)pid;
+  return nil;
+#endif
+}
+
+static BOOL GPApplyOutcomeProcessIsRunning(int pid) {
+#if defined(_WIN32)
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (process == NULL) {
+    return NO;
+  }
+  BOOL running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+  CloseHandle(process);
+  return running;
+#else
+  return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+#endif
+}
+
+// Whether the app asked for an install so recently that the helper may not
+// have started on it yet.
+static BOOL GPApplyOutcomeRequestIsRecent(NSString *directory) {
+  NSString *path = [directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName];
+  NSDate *requested = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL] fileModificationDate];
+  return requested != nil && fabs([requested timeIntervalSinceNow]) < GPApplyOutcomeStartGrace;
+}
+
+typedef enum {
+  GPApplyOutcomeLockTaken,
+  // Another process kept it for two seconds.
+  GPApplyOutcomeLockBusy,
+  // The attempt failed, and another process may hold the lock or get it.
+  GPApplyOutcomeLockFailed,
+  // This file system has no locks, for any process.
+  GPApplyOutcomeLockUnsupported
+} GPApplyOutcomeLockResult;
+
+// Held while one process looks at the directory and clears it, or writes a
+// plan there, so that a plan can't arrive between the look and the clearing.
+// The system drops it if the process dies. The file stays: removing it would
+// let two processes lock different files.
+static GPApplyOutcomeLockResult GPApplyOutcomeLock(NSString *directory, intptr_t *lock) {
+  *lock = 0;
+  NSString *path = [directory stringByAppendingPathComponent:GPApplyOutcomeLockFileName];
+  int attempt;
+  for (attempt = 0; attempt < 40; attempt++) {
+    if (attempt > 0) {
+      [NSThread sleepForTimeInterval:0.05];
+    }
+#if defined(_WIN32)
+    HANDLE file = CreateFileW((const wchar_t *)[path cStringUsingEncoding:NSUnicodeStringEncoding],
+                              GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+      *lock = (intptr_t)file;
+      return GPApplyOutcomeLockTaken;
+    }
+    if (GetLastError() != ERROR_SHARING_VIOLATION) {
+      return GPApplyOutcomeLockFailed;
+    }
+#else
+    int file = open([path fileSystemRepresentation], O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (file < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return GPApplyOutcomeLockFailed;
+    }
+    if (flock(file, LOCK_EX | LOCK_NB) == 0) {
+      *lock = (intptr_t)file + 1;
+      return GPApplyOutcomeLockTaken;
+    }
+    int lockError = errno;
+    close(file);
+    if (lockError == ENOTSUP || lockError == EOPNOTSUPP || lockError == ENOSYS) {
+      return GPApplyOutcomeLockUnsupported;
+    }
+    if (lockError != EWOULDBLOCK && lockError != EINTR) {
+      return GPApplyOutcomeLockFailed;
+    }
+#endif
+  }
+  return GPApplyOutcomeLockBusy;
+}
+
+static void GPApplyOutcomeUnlock(intptr_t lock) {
+  if (lock == 0) {
+    return;
+  }
+#if defined(_WIN32)
+  CloseHandle((HANDLE)lock);
+#else
+  close((int)(lock - 1));
+#endif
 }
 
 NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
@@ -184,6 +342,131 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
     return;
   }
   [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:@"downloads"] error:NULL];
+}
+
++ (NSDictionary *)ownerRecordForCurrentProcess {
+  int pid = [[NSProcessInfo processInfo] processIdentifier];
+  NSMutableDictionary *owner = [NSMutableDictionary dictionary];
+  [owner setObject:[NSNumber numberWithInt:pid] forKey:@"pid"];
+  NSString *start = GPApplyOutcomeStartOfProcess(pid);
+  if (start != nil) {
+    [owner setObject:start forKey:@"processStart"];
+  }
+  return owner;
+}
+
++ (BOOL)isDirectoryOwnedByAnotherProcess:(NSString *)directory {
+  if ([directory length] == 0) {
+    return NO;
+  }
+
+  NSDictionary *plan = GPApplyOutcomeLoadJSON([directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName]);
+  NSDictionary *execution = GPApplyOutcomeDictionaryValue([plan objectForKey:@"execution"]);
+  NSDictionary *owner = GPApplyOutcomeDictionaryValue([execution objectForKey:@"owner"]);
+  id pidValue = [owner objectForKey:@"pid"];
+  int pid = [pidValue isKindOfClass:[NSNumber class]] ? [pidValue intValue] : 0;
+  if (pid <= 0 || pid == [[NSProcessInfo processInfo] processIdentifier] || !GPApplyOutcomeProcessIsRunning(pid)) {
+    return NO;
+  }
+
+  // Running, but perhaps another process that was given the same ID.
+  NSString *recordedStart = GPApplyOutcomeStringValue([owner objectForKey:@"processStart"]);
+  NSString *start = GPApplyOutcomeStartOfProcess(pid);
+  return recordedStart == nil || start == nil || [recordedStart isEqualToString:start];
+}
+
++ (BOOL)writePlan:(NSDictionary *)plan inDirectory:(NSString *)directory error:(NSError **)error {
+  if (error != NULL) {
+    *error = nil;
+  }
+  if (plan == nil || [directory length] == 0) {
+    return NO;
+  }
+
+  NSMutableDictionary *owned = [NSMutableDictionary dictionaryWithDictionary:plan];
+  NSMutableDictionary *execution = [NSMutableDictionary dictionary];
+  [execution addEntriesFromDictionary:GPApplyOutcomeDictionaryValue([plan objectForKey:@"execution"])];
+  [execution setObject:[self ownerRecordForCurrentProcess] forKey:@"owner"];
+  [owned setObject:execution forKey:@"execution"];
+  NSData *data = [NSJSONSerialization dataWithJSONObject:owned options:NSJSONWritingPrettyPrinted error:NULL];
+  if (data == nil) {
+    return NO;
+  }
+
+  [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+  intptr_t lock = 0;
+  GPApplyOutcomeLockResult result = GPApplyOutcomeLock(directory, &lock);
+  // Where nothing can be locked, no launch clears the directory either.
+  // Otherwise one may be about to clear it, and this plan with it.
+  if (result != GPApplyOutcomeLockTaken && result != GPApplyOutcomeLockUnsupported) {
+    if (error != NULL) {
+      NSString *message = result == GPApplyOutcomeLockBusy
+        ? @"Another window is still clearing up an earlier update. Wait a moment, then check for updates again."
+        : @"The folder for updates could not be locked. Wait a moment, then check for updates again.";
+      NSDictionary *userInfo = [NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+      *error = [NSError errorWithDomain:@"GPUpdaterApplyOutcomeErrorDomain" code:1 userInfo:userInfo];
+    }
+    return NO;
+  }
+  BOOL written = [data writeToFile:[directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName] atomically:YES];
+  if (written) {
+    // An earlier update's request would be taken for this one's.
+    [self removeRequestInDirectory:directory];
+  }
+  GPApplyOutcomeUnlock(lock);
+  return written;
+}
+
++ (GPUpdaterApplyOutcome *)cleanUpAtLaunchInDirectory:(NSString *)directory {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  if ([directory length] == 0 || ![fileManager fileExistsAtPath:directory]) {
+    return nil;
+  }
+
+  // Without the lock nothing is cleared; the next launch does it.
+  intptr_t lock = 0;
+  if (GPApplyOutcomeLock(directory, &lock) != GPApplyOutcomeLockTaken) {
+    return nil;
+  }
+
+  GPUpdaterApplyOutcome *failure = nil;
+  if (![self isDirectoryOwnedByAnotherProcess:directory]) {
+    GPUpdaterApplyOutcome *outcome = [self outcomeInDirectory:directory];
+    BOOL finished = [outcome failed] || [[outcome status] isEqualToString:@"completed"];
+    if (outcome != nil && !finished && GPApplyOutcomeRequestIsRecent(directory)) {
+      // About to be applied: the app has only just quit for it.
+    } else if (outcome != nil) {
+      // Each run downloads to a folder of its own, so nothing else removes it.
+      [outcome removeFinishedDownloadsInDirectory:directory];
+      if ([outcome failed]) {
+        failure = outcome;
+      } else {
+        [self clearDirectory:directory];
+      }
+    } else if (![fileManager fileExistsAtPath:[directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName]]) {
+      // An update prepared in an earlier session but not installed: the user
+      // chose Later on "Restart to Finish Updating" and then quit. It isn't
+      // offered for restart now. The launch checks the feed again, so a newer
+      // release is picked up and the download is verified against the feed
+      // just before it's installed. So the old download and its state go.
+      NSDictionary *state = GPApplyOutcomeLoadJSON([directory stringByAppendingPathComponent:GPApplyOutcomeStateFileName]);
+      if ([GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"]) {
+        [self clearDirectory:directory];
+        [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"downloads"] error:NULL];
+        [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"apply-appimage.sh"] error:NULL];
+      }
+    }
+  }
+  GPApplyOutcomeUnlock(lock);
+  return failure;
+}
+
++ (void)finishOutcomeInDirectory:(NSString *)directory {
+  intptr_t lock = 0;
+  if (GPApplyOutcomeLock(directory, &lock) == GPApplyOutcomeLockTaken && ![self isDirectoryOwnedByAnotherProcess:directory] && [[self outcomeInDirectory:directory] failed]) {
+    [self clearDirectory:directory];
+  }
+  GPApplyOutcomeUnlock(lock);
 }
 
 + (void)clearDirectory:(NSString *)directory {

@@ -3,12 +3,31 @@
 //   apply-outcome-probe outcome <directory>    (prints JSON, or null)
 //   apply-outcome-probe remove-downloads <directory>
 //   apply-outcome-probe clear <directory>
+//   apply-outcome-probe owner                  (prints JSON for this process, then waits for stdin to close)
+//   apply-outcome-probe owned <directory>      (prints true or false)
+//   apply-outcome-probe write-plan <directory>
+//   apply-outcome-probe launch <directory>     (prints failed or none)
+//   apply-outcome-probe launch-paused <directory>
+//     (the same, but prints "clearing" and waits for a line on stdin just
+//     before it clears the directory)
 //   apply-outcome-probe describe <msiexec exit code>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import "GPUpdaterApplyOutcome.h"
 
 static void GPProbePrint(NSString *text) {
   printf("%s\n", [text UTF8String]);
+}
+
+static IMP GPProbeClearDirectory;
+
+static void GPProbePausedClearDirectory(id self, SEL command, NSString *directory) {
+  GPProbePrint(@"clearing");
+  fflush(stdout);
+  int character;
+  while ((character = getchar()) != EOF && character != '\n') {
+  }
+  ((void (*)(id, SEL, NSString *))GPProbeClearDirectory)(self, command, directory);
 }
 
 int main(int argc, const char *argv[]) {
@@ -54,10 +73,31 @@ int main(int argc, const char *argv[]) {
     [[GPUpdaterApplyOutcome outcomeInDirectory:argument] removeFinishedDownloadsInDirectory:argument];
   } else if ([command isEqualToString:@"clear"] && argc == 3) {
     [GPUpdaterApplyOutcome clearDirectory:argument];
+  } else if ([command isEqualToString:@"owner"] && argc == 2) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[GPUpdaterApplyOutcome ownerRecordForCurrentProcess] options:0 error:NULL];
+    GPProbePrint([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease]);
+    fflush(stdout);
+    while (getchar() != EOF) {
+    }
+  } else if ([command isEqualToString:@"owned"] && argc == 3) {
+    GPProbePrint([GPUpdaterApplyOutcome isDirectoryOwnedByAnotherProcess:argument] ? @"true" : @"false");
+  } else if ([command isEqualToString:@"write-plan"] && argc == 3) {
+    NSDictionary *plan = [NSDictionary dictionaryWithObject:@"new" forKey:@"test"];
+    NSError *error = nil;
+    status = [GPUpdaterApplyOutcome writePlan:plan inDirectory:argument error:&error] ? 0 : 1;
+    if (error != nil) {
+      GPProbePrint([error localizedDescription]);
+    }
+  } else if (([command isEqualToString:@"launch"] || [command isEqualToString:@"launch-paused"]) && argc == 3) {
+    if ([command isEqualToString:@"launch-paused"]) {
+      Method method = class_getClassMethod([GPUpdaterApplyOutcome class], @selector(clearDirectory:));
+      GPProbeClearDirectory = method_setImplementation(method, (IMP)GPProbePausedClearDirectory);
+    }
+    GPProbePrint([GPUpdaterApplyOutcome cleanUpAtLaunchInDirectory:argument] != nil ? @"failed" : @"none");
   } else if ([command isEqualToString:@"describe"] && argc == 3) {
     GPProbePrint(GPUpdaterDescribeMSIExitCode([argument integerValue]));
   } else {
-    fprintf(stderr, "usage: apply-outcome-probe record|outcome|remove-downloads|clear|describe ...\n");
+    fprintf(stderr, "usage: apply-outcome-probe record|outcome|remove-downloads|clear|owner|owned|write-plan|launch|launch-paused|describe ...\n");
     status = 2;
   }
 
