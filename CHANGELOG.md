@@ -45,6 +45,11 @@
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
+### Fixed
+- Updater: opening another window of an app that runs a process for each
+  window no longer deletes an update the first window has ready to install, or
+  has just quit to install.
+
 ## v0.1.22
 
 ### Upgrading

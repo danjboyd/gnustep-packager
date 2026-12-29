@@ -298,6 +298,9 @@ Describe "Updater helper runtime" {
 
     $script:helperPath = Get-GpTestHelperPath
     $script:probePath = Get-GpTestProbePath
+    # On Windows and macOS the workflow builds the probe only for the tests of
+    # windows that share a state directory.
+    $script:ownerProbePath = if ($env:GP_UPDATE_OWNER_PROBE_PATH) { $env:GP_UPDATE_OWNER_PROBE_PATH } else { $script:probePath }
     $script:libraryPath = Get-GpTestLibraryPath
   }
 
@@ -744,6 +747,153 @@ Describe "Updater helper runtime" {
       $result = Invoke-GpTestTool -FilePath $script:probePath -ArgumentList @("remove-downloads", $root)
       Assert-GpEqual -Actual $result.ExitCode -Expected 0 -Message "The probe should succeed."
       Assert-GpEqual -Actual (Test-Path $download) -Expected $Kept -Message "Whether the download is kept after '$Status'."
+    } finally {
+      Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    }
+  }
+
+  It "sees an update as another process's only while that process runs" {
+    if ($null -eq $script:ownerProbePath) {
+      Set-ItResult -Skipped -Because "it needs GPUpdaterCore built here, or GP_UPDATE_OWNER_PROBE_PATH"
+      return
+    }
+
+    $root = New-GpTestRoot
+    $process = $null
+    try {
+      $planPath = Join-Path $root "update-plan.json"
+      $isOwned = {
+        param($Execution)
+        [System.IO.File]::WriteAllText($planPath, (@{ formatVersion = 1; execution = $Execution } | ConvertTo-Json -Depth 5))
+        (Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("owned", $root)).Output
+      }
+
+      # The app window that prepared the update: it runs until its standard
+      # input closes.
+      $startInfo = [System.Diagnostics.ProcessStartInfo]::new($script:ownerProbePath, "owner")
+      $startInfo.UseShellExecute = $false
+      $startInfo.RedirectStandardInput = $true
+      $startInfo.RedirectStandardOutput = $true
+      if ($null -ne $script:libraryPath) {
+        $startInfo.Environment["LD_LIBRARY_PATH"] = $script:libraryPath
+      }
+      $process = [System.Diagnostics.Process]::Start($startInfo)
+      $owner = $process.StandardOutput.ReadLine() | ConvertFrom-Json -AsHashtable
+      Assert-GpEqual -Actual $owner["pid"] -Expected $process.Id -Message "The record should name the process."
+      Assert-GpTrue -Condition (-not [string]::IsNullOrEmpty($owner["processStart"])) -Message "The record should say when the process started."
+
+      Assert-GpEqual -Actual (& $isOwned @{ owner = $owner }) -Expected "true" -Message "The owner is still running."
+      Assert-GpEqual -Actual (& $isOwned @{ owner = @{ pid = $owner["pid"]; processStart = "1" } }) -Expected "false" -Message "Another process was given the same ID."
+      Assert-GpEqual -Actual (& $isOwned @{ owner = @{ pid = $owner["pid"] } }) -Expected "true" -Message "With no start time recorded, a running process counts as the owner."
+      Assert-GpEqual -Actual (& $isOwned @{}) -Expected "false" -Message "A plan from an older version has no owner."
+
+      $process.StandardInput.Close()
+      Assert-GpTrue -Condition ($process.WaitForExit(30000)) -Message "The owner should exit."
+      Assert-GpEqual -Actual (& $isOwned @{ owner = $owner }) -Expected "false" -Message "The owner has exited."
+    } finally {
+      if ($null -ne $process -and -not $process.HasExited) {
+        $process.Kill()
+      }
+      Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    }
+  }
+
+  It "never deletes a plan written while a launch is clearing up" {
+    if ($null -eq $script:ownerProbePath) {
+      Set-ItResult -Skipped -Because "it needs GPUpdaterCore built here, or GP_UPDATE_OWNER_PROBE_PATH"
+      return
+    }
+
+    $root = New-GpTestRoot
+    $launch = $null
+    $writer = $null
+    try {
+      $planPath = Join-Path $root "update-plan.json"
+      [System.IO.File]::WriteAllText($planPath, '{"formatVersion": 1}')
+      [System.IO.File]::WriteAllText((Join-Path $root "update-state.json"), '{"formatVersion": 1, "status": "readyToApply"}')
+      $start = {
+        param([string]$Command)
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new($script:ownerProbePath)
+        $startInfo.ArgumentList.Add($Command)
+        $startInfo.ArgumentList.Add($root)
+        $startInfo.UseShellExecute = $false
+        $startInfo.RedirectStandardInput = $true
+        $startInfo.RedirectStandardOutput = $true
+        if ($null -ne $script:libraryPath) {
+          $startInfo.Environment["LD_LIBRARY_PATH"] = $script:libraryPath
+        }
+        [System.Diagnostics.Process]::Start($startInfo)
+      }
+
+      # A new window has found an old update and is about to clear it when
+      # another window starts one of its own.
+      $launch = & $start "launch-paused"
+      Assert-GpEqual -Actual $launch.StandardOutput.ReadLine() -Expected "clearing" -Message "The launch should clear the old update."
+      $writer = & $start "write-plan"
+      Start-Sleep -Milliseconds 500
+      $launch.StandardInput.WriteLine()
+      Assert-GpTrue -Condition ($launch.WaitForExit(30000)) -Message "The launch should finish."
+      Assert-GpTrue -Condition ($writer.WaitForExit(30000)) -Message "The other window should finish."
+      Assert-GpEqual -Actual $writer.ExitCode -Expected 0 -Message "The new plan should be written."
+      Assert-GpTrue -Condition (Test-Path $planPath) -Message "The new plan should survive the clearing."
+      Assert-GpEqual -Actual (Get-GpJsonFile -Path $planPath)["test"] -Expected "new" -Message "The plan should be the new one."
+
+      # A launch that stays stuck there: the other window gives up, changing
+      # nothing, and can try again once the launch is done.
+      [System.IO.File]::WriteAllText($planPath, '{"formatVersion": 1}')
+      [System.IO.File]::WriteAllText((Join-Path $root "update-state.json"), '{"formatVersion": 1, "status": "readyToApply"}')
+      $launch = & $start "launch-paused"
+      Assert-GpEqual -Actual $launch.StandardOutput.ReadLine() -Expected "clearing" -Message "The launch should clear the old update again."
+      $refused = Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("write-plan", $root)
+      Assert-GpEqual -Actual $refused.ExitCode -Expected 1 -Message "Without the lock, no plan should be written."
+      Assert-GpMatch -Actual $refused.Output -Pattern "check for updates again" -Message "The error should say to try again."
+      Assert-GpEqual -Actual ([System.IO.File]::ReadAllText($planPath)) -Expected '{"formatVersion": 1}' -Message "The old plan should be untouched."
+      $launch.StandardInput.WriteLine()
+      Assert-GpTrue -Condition ($launch.WaitForExit(30000)) -Message "The stuck launch should finish."
+      $retry = Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("write-plan", $root)
+      Assert-GpEqual -Actual $retry.ExitCode -Expected 0 -Message "The second try should work."
+      Assert-GpEqual -Actual (Get-GpJsonFile -Path $planPath)["test"] -Expected "new" -Message "The second try should write the plan."
+
+      # A lock file that can't be opened isn't a file system without locks.
+      Remove-Item -Force (Join-Path $root "update.lock")
+      Ensure-GpDirectory -Path (Join-Path $root "update.lock") | Out-Null
+      [System.IO.File]::WriteAllText($planPath, '{"formatVersion": 1}')
+      $refused = Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("write-plan", $root)
+      Assert-GpEqual -Actual $refused.ExitCode -Expected 1 -Message "When locking fails, no plan should be written."
+      Assert-GpMatch -Actual $refused.Output -Pattern "could not be locked" -Message "The error should say what failed."
+      Assert-GpEqual -Actual ([System.IO.File]::ReadAllText($planPath)) -Expected '{"formatVersion": 1}' -Message "The old plan should be untouched after a failed lock."
+    } finally {
+      foreach ($process in @($launch, $writer)) {
+        if ($null -ne $process -and -not $process.HasExited) {
+          $process.Kill()
+        }
+      }
+      Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    }
+  }
+
+  It "leaves an update alone at launch just after the app quit to install it" {
+    if ($null -eq $script:ownerProbePath) {
+      Set-ItResult -Skipped -Because "it needs GPUpdaterCore built here, or GP_UPDATE_OWNER_PROBE_PATH"
+      return
+    }
+
+    $root = New-GpTestRoot
+    try {
+      $planPath = Join-Path $root "update-plan.json"
+      $requestPath = Join-Path $root "apply-request.json"
+      [System.IO.File]::WriteAllText($planPath, '{"formatVersion": 1}')
+      [System.IO.File]::WriteAllText((Join-Path $root "update-state.json"), '{"formatVersion": 1, "status": "readyToApply"}')
+      [System.IO.File]::WriteAllText($requestPath, '{"formatVersion": 1}')
+
+      # The helper hasn't read the plan yet.
+      Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("launch", $root) | Out-Null
+      Assert-GpTrue -Condition ((Test-Path $planPath) -and (Test-Path $requestPath)) -Message "The plan and request should be left for the helper."
+
+      # Ten minutes on, the install isn't coming.
+      [System.IO.File]::SetLastWriteTimeUtc($requestPath, [DateTime]::UtcNow.AddMinutes(-10))
+      Invoke-GpTestTool -FilePath $script:ownerProbePath -ArgumentList @("launch", $root) | Out-Null
+      Assert-GpTrue -Condition (-not (Test-Path $planPath) -and -not (Test-Path $requestPath)) -Message "An abandoned request should be cleared."
     } finally {
       Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
     }
