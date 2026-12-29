@@ -130,6 +130,21 @@ alone, since the installer may still be running. Without a request, a
 `failed` state is from preparing, which the app showed at the time, and is not
 reported again.
 
+## Several Processes of One App
+An app that runs a process for each window shares one state directory between
+them. The app records the process that prepares the update in the plan, as
+`execution.owner`: its `pid`, and `processStart`, which tells it from a later
+process given the same ID. The helper ignores both. At launch, while that
+process is running, another process of the app leaves the request, state, plan
+and downloads alone. It also leaves them alone for 150 seconds after an
+install request, while the helper may not have started yet.
+
+The app holds a lock on `update.lock`, in the same directory, while it writes
+the plan or clears the directory at launch. The file stays there.
+If the app can't get the lock within two seconds, the plan isn't written and the
+app asks the user to try again. Only a file system with no locks at all does
+without, and there the app doesn't clear the directory at launch.
+
 ## Supported Status Values
 - `preparing`
 - `downloading`

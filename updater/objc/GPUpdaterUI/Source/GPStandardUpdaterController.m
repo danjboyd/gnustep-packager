@@ -23,7 +23,7 @@ static NSString * const GPUpdaterHelperStatusManualActionRequired = @"manualActi
 }
 - (NSString *)_resolvedHelperPath;
 - (NSString *)_helperStateRoot;
-- (NSString *)_writeHelperPlanForResult:(GPUpdateCheckResult *)result statePath:(NSString *)statePath;
+- (NSString *)_writeHelperPlanForResult:(GPUpdateCheckResult *)result statePath:(NSString *)statePath error:(NSError **)error;
 - (void)_presentAlertDeferred:(SEL)selector withObject:(id)object;
 - (void)_presentUpdateAvailableForResult:(GPUpdateCheckResult *)result automaticCheck:(BOOL)automaticCheck;
 - (void)_runUpdateAvailableAlert:(NSDictionary *)info;
@@ -34,7 +34,6 @@ static NSString * const GPUpdaterHelperStatusManualActionRequired = @"manualActi
 - (void)_runRestartToFinishAlert:(id)unused;
 - (void)_runManualUpdateAlert:(NSDictionary *)info;
 - (void)_presentPreviousInstallOutcome;
-- (void)_discardUnappliedUpdate;
 - (void)_runInstallFailedAlert:(GPUpdaterApplyOutcome *)outcome;
 - (void)_openReleaseNotesURL:(NSURL *)releaseNotesURL;
 - (void)_beginPrepareForResult:(GPUpdateCheckResult *)result;
@@ -57,21 +56,6 @@ static NSNumber *GPUpdaterUINumberValue(id value) {
 
 static NSDictionary *GPUpdaterUIDictionaryValue(id value) {
   return [value isKindOfClass:[NSDictionary class]] ? value : nil;
-}
-
-static BOOL GPUpdaterUIWriteJSONObject(NSDictionary *dictionary, NSString *path) {
-  NSError *error = nil;
-  NSData *data = [NSJSONSerialization dataWithJSONObject:dictionary options:NSJSONWritingPrettyPrinted error:&error];
-  if (data == nil || error != nil) {
-    return NO;
-  }
-
-  NSString *directory = [path stringByDeletingLastPathComponent];
-  if ([directory length] > 0) {
-    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
-  }
-
-  return [data writeToFile:path atomically:YES];
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -204,7 +188,6 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
 
 - (void)start {
   [self _presentPreviousInstallOutcome];
-  [self _discardUnappliedUpdate];
   [[self updater] start];
 }
 
@@ -303,7 +286,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   return [root stringByAppendingPathComponent:packageIdentifier];
 }
 
-- (NSString *)_writeHelperPlanForResult:(GPUpdateCheckResult *)result statePath:(NSString *)statePath {
+- (NSString *)_writeHelperPlanForResult:(GPUpdateCheckResult *)result statePath:(NSString *)statePath error:(NSError **)error {
   NSString *stateRoot = [self _helperStateRoot];
   [[NSFileManager defaultManager] createDirectoryAtPath:stateRoot withIntermediateDirectories:YES attributes:nil error:NULL];
 
@@ -404,7 +387,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
     [plan setObject:executablePath forKey:@"currentExecutablePath"];
   }
 
-  if (!GPUpdaterUIWriteJSONObject(plan, planPath)) {
+  if (![GPUpdaterApplyOutcome writePlan:plan inDirectory:stateRoot error:error]) {
     return nil;
   }
 
@@ -544,9 +527,10 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   [[NSFileManager defaultManager] createDirectoryAtPath:stateRoot withIntermediateDirectories:YES attributes:nil error:NULL];
 
   NSString *statePath = [stateRoot stringByAppendingPathComponent:@"update-state.json"];
-  NSString *planPath = [self _writeHelperPlanForResult:result statePath:statePath];
+  NSError *planError = nil;
+  NSString *planPath = [self _writeHelperPlanForResult:result statePath:statePath error:&planError];
   if ([planPath length] == 0) {
-    NSError *error = [NSError errorWithDomain:@"GPUpdaterUIErrorDomain"
+    NSError *error = planError != nil ? planError : [NSError errorWithDomain:@"GPUpdaterUIErrorDomain"
                                          code:2
                                      userInfo:[NSDictionary dictionaryWithObject:@"The helper plan could not be written to disk." forKey:NSLocalizedDescriptionKey]];
     [self _presentError:error];
@@ -712,41 +696,14 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
 // (msiexec refuses, the AppImage can't be replaced) the app is not started
 // again, so it is reported here, at the next launch.
 - (void)_presentPreviousInstallOutcome {
-  NSString *stateRoot = [self _helperStateRoot];
-  GPUpdaterApplyOutcome *outcome = [GPUpdaterApplyOutcome outcomeInDirectory:stateRoot];
+  // An app that runs a process for each window shares the state directory
+  // between them, so this leaves alone an update another of them has begun.
+  GPUpdaterApplyOutcome *outcome = [GPUpdaterApplyOutcome cleanUpAtLaunchInDirectory:[self _helperStateRoot]];
   if (outcome == nil) {
     return;
   }
 
-  // Each run downloads to a folder of its own, so nothing else removes it.
-  [outcome removeFinishedDownloadsInDirectory:stateRoot];
-  if (![outcome failed]) {
-    [GPUpdaterApplyOutcome clearDirectory:stateRoot];
-    return;
-  }
-
   [self _presentAlertDeferred:@selector(_runInstallFailedAlert:) withObject:outcome];
-}
-
-// An update prepared in an earlier session but not installed: the user chose
-// Later on "Restart to Finish Updating" and then quit. It isn't offered for
-// restart now. The launch checks the feed again, so a newer release is
-// picked up and the download is verified against the feed just before it's
-// installed. So the old download and its state go. A recorded apply request
-// means the app quit to install it; that is _presentPreviousInstallOutcome's.
-- (void)_discardUnappliedUpdate {
-  NSString *stateRoot = [self _helperStateRoot];
-  NSFileManager *fileManager = [NSFileManager defaultManager];
-  if ([fileManager fileExistsAtPath:[stateRoot stringByAppendingPathComponent:@"apply-request.json"]]) {
-    return;
-  }
-  NSDictionary *state = GPUpdaterUILoadJSONObject([stateRoot stringByAppendingPathComponent:@"update-state.json"]);
-  if (![GPUpdaterUIStringValue([state objectForKey:@"status"]) isEqualToString:GPUpdaterHelperStatusReadyToApply]) {
-    return;
-  }
-  [GPUpdaterApplyOutcome clearDirectory:stateRoot];
-  [fileManager removeItemAtPath:[stateRoot stringByAppendingPathComponent:@"downloads"] error:NULL];
-  [fileManager removeItemAtPath:[stateRoot stringByAppendingPathComponent:@"apply-appimage.sh"] error:NULL];
 }
 
 - (void)_runInstallFailedAlert:(GPUpdaterApplyOutcome *)outcome {
@@ -776,7 +733,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   }
   [alert addButtonWithTitle:@"OK"];
   NSInteger response = [alert runModal];
-  [GPUpdaterApplyOutcome clearDirectory:[self _helperStateRoot]];
+  [GPUpdaterApplyOutcome finishOutcomeInDirectory:[self _helperStateRoot]];
   if ([outcome downloadURL] != nil && response == NSAlertFirstButtonReturn) {
     GPUpdaterUIOpenURL([outcome downloadURL]);
   }

@@ -35,13 +35,40 @@
 + (void)removeRequestInDirectory:(NSString *)directory;
 
 // The outcome of the recorded request, or nil when there is none or the
-// update is still being applied.
+// update is still being applied. For a short time after the request, that
+// includes an update the helper hasn't started on yet.
 + (instancetype)outcomeInDirectory:(NSString *)directory;
 
 // Removes the helper's downloads from its state directory when this outcome
 // is final: installed or failed. Any other outcome leaves them, as something
 // may still be using them. Call it at launch, before checking for updates.
 - (void)removeFinishedDownloadsInDirectory:(NSString *)directory;
+
+// Identifies this process, as a dictionary for the helper plan's
+// execution.owner: the app process that is preparing the update.
++ (NSDictionary *)ownerRecordForCurrentProcess;
+
+// YES while another running process owns the update in the directory. An app
+// that runs a process for each window shares one directory between them, and
+// a new process must leave an update the others may be about to install.
+// NO when the owner has exited, is this process, or was not recorded.
++ (BOOL)isDirectoryOwnedByAnotherProcess:(NSString *)directory;
+
+// Writes the helper's plan to update-plan.json, with this process as its
+// owner, and forgets any earlier request. NO, with nothing in the directory
+// changed, when it could not be written. The error says so when the
+// directory couldn't be locked, and trying again later can work; else it's nil.
++ (BOOL)writePlan:(NSDictionary *)plan inDirectory:(NSString *)directory error:(NSError **)error;
+
+// Clears up at launch what an earlier session left in the directory, and
+// returns a failed install to report, or nil. Call finishOutcomeInDirectory:
+// once it's reported. Does nothing while another running process owns the
+// update.
++ (GPUpdaterApplyOutcome *)cleanUpAtLaunchInDirectory:(NSString *)directory;
+
+// Forgets a reported failure, unless another process has begun a new update
+// in the directory since.
++ (void)finishOutcomeInDirectory:(NSString *)directory;
 
 // Forgets the request and the helper's state, once the outcome is dealt
 // with.
