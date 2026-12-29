@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.1.23
+
+### Upgrading
+Change `@v0.1.22` to `@v0.1.23` in your `uses:` lines, then rebuild and
+release your app if it uses the packager's updater.
+
+### Fixed
+- Updater: opening another window of an app that runs a process for each
+  window no longer deletes an update the first window has ready to install, or
+  has just quit to install. Versions since v0.1.10 have this fault.
+
 ## v0.1.22
 
 ### Upgrading
