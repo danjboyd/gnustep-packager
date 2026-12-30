@@ -4,13 +4,6 @@
 
 ### Added
 
-- Updates from your own web server: `updates.provider: "static-https-feed"`,
-  with `updates.static.assetBaseUrl` and an optional
-  `updates.static.releaseNotesUrlPattern`, needs no `updates.github`. The new
-  `scripts/publish-static-updates.ps1` checks a signed release and puts it into
-  the server's folder, feed last. GitHub stays the default, and its output is
-  unchanged. See
-  [docs/update-feed-contract.md](docs/update-feed-contract.md#self-hosted-updates).
 - Manifest: `themeInputs[].licenses` ships a theme's own licence files. Each
   entry names a `file` in the theme's source, with an optional `name` and
   `license`. Provisioning copies it to
@@ -69,6 +62,32 @@
   `core.ps1` dot-sources the new file, so callers still load `core.ps1` alone.
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
+
+### Fixed
+
+- MSI validation, which installs and then uninstalls the package, now asks
+  Windows Installer first whether the app is already installed. It refuses if a
+  product with the same `upgradeCode` is there, or if it can't tell, instead of
+  replacing that copy and removing it. After a failed check, it uninstalls only
+  an install it can confirm was its own. An installer running at the same time
+  can still get past these checks. Pass `-SkipBackendValidation` to build where
+  the app is installed. See
+  [docs/windows-msi-triage.md](docs/windows-msi-triage.md#validation).
+
+## v0.1.25
+
+### Upgrading
+Change `@v0.1.24` to `@v0.1.25` in your `uses:` lines. Nothing else has to
+change.
+
+### Added
+- Updates from your own web server: `updates.provider: "static-https-feed"`,
+  with `updates.static.assetBaseUrl` and an optional
+  `updates.static.releaseNotesUrlPattern`, needs no `updates.github`. The new
+  `scripts/publish-static-updates.ps1` checks a signed release and puts it into
+  the server's folder, feed last. GitHub stays the default, and its output is
+  unchanged. See
+  [docs/update-feed-contract.md](docs/update-feed-contract.md#self-hosted-updates).
 
 ## v0.1.24
 

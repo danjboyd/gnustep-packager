@@ -96,6 +96,45 @@ First checks:
 - confirm `signtool.exe` is discoverable
 
 ### Validation
+MSI validation installs the package with `msiexec`, checks the installed files,
+starts the app if `validation.smoke.enabled` is on or `-RunSmoke` is passed,
+and uninstalls it. It runs at the end of `run-packaging-pipeline.ps1`, in the
+account that runs the pipeline. Run it on a disposable machine or in a separate
+Windows account.
+
+- **On a shared machine, or your own, pass `-SkipBackendValidation`.** Then
+  nothing checks that the MSI installs, starts and uninstalls, or audits the
+  installed DLLs and required content. Check those somewhere else before a
+  release.
+- Turning off `validation.smoke.enabled` only stops the app from being started.
+  The MSI is still installed and uninstalled.
+- The app doesn't know it's a test. When it's started, it can write to that
+  account's real settings, and uninstalling doesn't undo that.
+- Files made after the install can stay behind. For example, GNUstep's
+  `make_services` writes `.GNUstepAppList` and `.GNUstepServices` into the
+  app's own Library folder on a first launch, if that's where its
+  `GNUstep.conf` points. Creating both files in the stage step lets the MSI
+  remove them.
+
+Validation refuses to install, and changes nothing, when:
+- a product with the same `upgradeCode` is installed or advertised for this
+  user or for the machine. It would be replaced and then removed.
+- the app's launcher or executable is already in the install folder without an
+  installed product
+- it can't tell, for example because the package can't be read or its
+  `UpgradeCode` isn't the manifest's
+
+If a check fails after the install, validation uninstalls the product, but only
+if its own `msiexec` reported success and Windows Installer lists the product as
+installed. Otherwise it leaves everything alone and warns that the app may still
+be installed. The first failure is the one reported.
+
+These are checks, not a lock. Another installer that runs at the same time can
+still install the app after the check, and then be replaced or removed. Copies
+in other Windows accounts aren't looked for. If validation is stopped partway,
+such as with Ctrl+C, nothing is cleaned up: look in Settings > Apps > Installed
+apps.
+
 Symptoms:
 - install/uninstall exit code failures
 - smoke timeout
