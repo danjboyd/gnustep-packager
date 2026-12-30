@@ -745,7 +745,10 @@ The sidecar records:
 - `files`: the launch entry (`role: entry`) and each matching library
   (`role: library`), with its path relative to the AppDir, MSI install tree or
   DMG volume root, size, SHA-256 and, for an ELF file, its GNU build ID
-  (`elfBuildId`). A Mach-O file (DMG) also has `machoUuids`: one
+  (`elfBuildId`). An ELF file with a dynamic section also has `elfDeclared`:
+  its `soname` (null when it has none) and `needed`, the library names it asks
+  for, in the file's order. An ELF file whose dynamic section can't be read has
+  no `elfDeclared` key. A Mach-O file (DMG) also has `machoUuids`: one
   `{ "arch", "uuid" }` per architecture, from its `LC_UUID`, in the form
   `dwarfdump --uuid` prints. Other files have no `machoUuids` key. A PE
   file (DLL or EXE) with a CodeView debug record also has `peCodeView`: the
@@ -761,6 +764,14 @@ The build IDs match `readelf -n` (and the UUIDs `dwarfdump --uuid` and
 macOS crash reports' binary images) and the debug-symbol servers that index by
 build ID, so a crash report or a user's copy can be traced to the libs-base,
 libs-gui and libs-back builds a release shipped.
+
+`elfDeclared` matches the SONAME and NEEDED lines of `readelf -d`, except that a
+name containing a path is cut to its file name. It shows which Objective-C
+runtime a library was linked with: `libobjc.so.4` is usually GCC's, and
+`libobjc.so.4.6` is libobjc2. It is what the file **declares**, not what the app
+loads. The loader picks a file for each name at run time, from the launcher's
+library paths, the RUNPATH and the user's system. To see that, run `ldd` in the
+launcher's environment, or read `/proc/<pid>/maps` of the running app.
 
 ```json
 {

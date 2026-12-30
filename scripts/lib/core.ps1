@@ -2416,6 +2416,138 @@ function Get-GpElfBuildId {
   return $null
 }
 
+# What an ELF file declares to the dynamic loader: its SONAME ($null without
+# one) and its NEEDED entries, in the file's order. $null when the file is not
+# ELF, has no dynamic section, or can't be read. Read from PT_DYNAMIC, so it
+# needs no readelf on the host. This says nothing about which files the loader
+# picks at run time.
+function Get-GpElfDynamicNames {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  $stream = $null
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    $reader = [System.IO.BinaryReader]::new($stream)
+    $ident = $reader.ReadBytes(16)
+    if ($ident.Length -lt 16 -or $ident[0] -ne 0x7F -or $ident[1] -ne 0x45 -or $ident[2] -ne 0x4C -or $ident[3] -ne 0x46) {
+      return $null
+    }
+    $is64 = $ident[4] -eq 2
+    $bigEndian = $ident[5] -eq 2
+
+    $readAt = {
+      param([long]$Offset, [int]$Size)
+      $stream.Position = $Offset
+      $bytes = $reader.ReadBytes($Size)
+      if ($bytes.Length -ne $Size) {
+        throw "truncated"
+      }
+      if ($bigEndian) {
+        [array]::Reverse($bytes)
+      }
+      switch ($Size) {
+        2 { return [long][System.BitConverter]::ToUInt16($bytes, 0) }
+        4 { return [long][System.BitConverter]::ToUInt32($bytes, 0) }
+        8 { return [System.BitConverter]::ToInt64($bytes, 0) }
+      }
+    }
+
+    $wordSize = if ($is64) { 8 } else { 4 }
+    $programHeaderOffset = & $readAt $(if ($is64) { 0x20 } else { 0x1C }) $wordSize
+    $programHeaderSize = & $readAt $(if ($is64) { 0x36 } else { 0x2A }) 2
+    $programHeaderCount = & $readAt $(if ($is64) { 0x38 } else { 0x2C }) 2
+
+    $loads = [System.Collections.Generic.List[psobject]]::new()
+    $dynamic = $null
+    for ($index = 0; $index -lt $programHeaderCount; $index++) {
+      $header = $programHeaderOffset + ($index * $programHeaderSize)
+      $type = & $readAt $header 4
+      if ($type -ne 1 -and $type -ne 2) {
+        continue
+      }
+      $segment = [pscustomobject]@{
+        Offset = & $readAt ($header + $(if ($is64) { 0x08 } else { 0x04 })) $wordSize
+        Address = & $readAt ($header + $(if ($is64) { 0x10 } else { 0x08 })) $wordSize
+        Size = & $readAt ($header + $(if ($is64) { 0x20 } else { 0x10 })) $wordSize
+      }
+      if ($type -eq 1) {
+        $loads.Add($segment) | Out-Null
+      } else {
+        $dynamic = $segment
+      }
+    }
+    if ($null -eq $dynamic) {
+      return $null
+    }
+
+    $neededOffsets = [System.Collections.Generic.List[long]]::new()
+    $sonameOffset = $null
+    $stringAddress = $null
+    $stringSize = $null
+    for ($position = $dynamic.Offset; $position + (2 * $wordSize) -le $dynamic.Offset + $dynamic.Size; $position += 2 * $wordSize) {
+      $tag = & $readAt $position $wordSize
+      if ($tag -eq 0) {
+        break
+      }
+      if ($tag -notin @(1, 5, 10, 14)) {
+        continue
+      }
+      $value = & $readAt ($position + $wordSize) $wordSize
+      switch ($tag) {
+        1 { $neededOffsets.Add($value) | Out-Null }
+        5 { $stringAddress = $value }
+        10 { $stringSize = $value }
+        14 { $sonameOffset = $value }
+      }
+    }
+    if ($null -eq $stringAddress -or $null -eq $stringSize) {
+      return $null
+    }
+
+    # DT_STRTAB is an address in memory; the PT_LOAD that covers it says where
+    # that is in the file.
+    $stringLoad = $loads | Where-Object { $stringAddress -ge $_.Address -and $stringAddress -lt $_.Address + $_.Size } | Select-Object -First 1
+    if ($null -eq $stringLoad) {
+      return $null
+    }
+    $stringOffset = $stringLoad.Offset + ($stringAddress - $stringLoad.Address)
+
+    $readName = {
+      param([long]$Offset)
+      if ($Offset -lt 0 -or $Offset -ge $stringSize) {
+        throw "outside the string table"
+      }
+      $stream.Position = $stringOffset + $Offset
+      $bytes = $reader.ReadBytes([int][math]::Min(4096, $stringSize - $Offset))
+      $end = [array]::IndexOf($bytes, [byte]0)
+      if ($end -lt 0) {
+        throw "unterminated name"
+      }
+      # A library linked by path, with no SONAME of its own, is recorded with
+      # that path. Keep only its file name: it can be a build machine path.
+      return ([System.Text.Encoding]::UTF8.GetString($bytes, 0, $end) -split '/')[-1]
+    }
+
+    $needed = [System.Collections.Generic.List[string]]::new()
+    foreach ($offset in $neededOffsets) {
+      $needed.Add((& $readName $offset)) | Out-Null
+    }
+    return [ordered]@{
+      soname = $(if ($null -ne $sonameOffset) { & $readName $sonameOffset } else { $null })
+      needed = [string[]]$needed.ToArray()
+    }
+  } catch {
+    return $null
+  } finally {
+    if ($null -ne $stream) {
+      $stream.Dispose()
+    }
+  }
+}
+
 # The LC_UUID of each architecture in a Mach-O file, thin or universal, as
 # [ordered]@{ arch; uuid } with the UUID in the uppercase 8-4-4-4-12 form
 # `dwarfdump --uuid` prints. $null when the file is not Mach-O or no slice
@@ -2740,9 +2872,13 @@ function Get-GpPayloadProvenanceFiles {
       sha256 = Get-GpFileSha256 -Path $File.FullName
       elfBuildId = Get-GpElfBuildId -Path $File.FullName
     }
+    # The names an ELF file declares, not the files the loader finds for them.
+    $declared = Get-GpElfDynamicNames -Path $File.FullName
+    if ($null -ne $declared) {
+      $description["elfDeclared"] = $declared
+    }
     # Mach-O files (the DMG backend's payload) carry an LC_UUID per
-    # architecture instead of a GNU build ID. Only those files get the key,
-    # so AppImage provenance is unchanged.
+    # architecture instead of a GNU build ID. Only those files get the key.
     $machOUuids = Get-GpMachOUuids -Path $File.FullName
     if ($null -ne $machOUuids) {
       $description["machoUuids"] = $machOUuids

@@ -106,6 +106,148 @@ Describe "Release provenance" {
     }
   }
 
+  Context "declared ELF names" {
+    BeforeAll {
+      # A minimal ELF file with one PT_LOAD, whose address differs from its file
+      # offset, and a PT_DYNAMIC with the given names.
+      function New-GpTestDynamicElf {
+        param(
+          [Parameter(Mandatory = $true)]
+          [string]$Path,
+          [string]$Soname,
+          [string[]]$Needed = @(),
+          [int]$Bits = 64,
+          [switch]$BigEndian,
+          [switch]$BadNameOffset
+        )
+
+        $bytes = [System.Collections.Generic.List[byte]]::new()
+        $put = {
+          param([long]$Value, [int]$Size)
+          $raw = switch ($Size) {
+            2 { [System.BitConverter]::GetBytes([uint16]$Value) }
+            4 { [System.BitConverter]::GetBytes([uint32]$Value) }
+            8 { [System.BitConverter]::GetBytes([uint64]$Value) }
+          }
+          if ($BigEndian) {
+            [array]::Reverse($raw)
+          }
+          $bytes.AddRange([byte[]]$raw)
+        }
+        $word = if ($Bits -eq 64) { 8 } else { 4 }
+        $headerSize = if ($Bits -eq 64) { 64 } else { 52 }
+        $programHeaderSize = if ($Bits -eq 64) { 56 } else { 32 }
+        $base = 0x10000
+
+        $strings = [System.Collections.Generic.List[byte]]::new()
+        $strings.Add(0)
+        $entries = [System.Collections.Generic.List[long[]]]::new()
+        foreach ($name in $Needed) {
+          $entries.Add([long[]]@(1, $strings.Count))
+          $strings.AddRange([System.Text.Encoding]::UTF8.GetBytes($name + "`0"))
+        }
+        if (-not [string]::IsNullOrEmpty($Soname)) {
+          $entries.Add([long[]]@(14, $strings.Count))
+          $strings.AddRange([System.Text.Encoding]::UTF8.GetBytes($Soname + "`0"))
+        }
+        if ($BadNameOffset) {
+          $entries.Add([long[]]@(1, 99999))
+        }
+        $dynamicOffset = $headerSize + (2 * $programHeaderSize)
+        $dynamicSize = ($entries.Count + 3) * 2 * $word
+        $stringOffset = $dynamicOffset + $dynamicSize
+        $entries.Add([long[]]@(5, ($base + $stringOffset)))
+        $entries.Add([long[]]@(10, $strings.Count))
+        $entries.Add([long[]]@(0, 0))
+        $total = $stringOffset + $strings.Count
+
+        $bytes.AddRange([byte[]]@(0x7F, 0x45, 0x4C, 0x46, $(if ($Bits -eq 64) { 2 } else { 1 }), $(if ($BigEndian) { 2 } else { 1 }), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        & $put 3 2; & $put 62 2; & $put 1 4
+        & $put 0 $word; & $put $headerSize $word; & $put 0 $word
+        & $put 0 4
+        & $put $headerSize 2; & $put $programHeaderSize 2; & $put 2 2
+        & $put 0 2; & $put 0 2; & $put 0 2
+        foreach ($segment in @(@(1, 0, $total), @(2, $dynamicOffset, $dynamicSize))) {
+          $address = $base + $segment[1]
+          & $put $segment[0] 4
+          if ($Bits -eq 64) {
+            & $put 4 4; & $put $segment[1] 8; & $put $address 8; & $put $address 8
+            & $put $segment[2] 8; & $put $segment[2] 8; & $put 8 8
+          } else {
+            & $put $segment[1] 4; & $put $address 4; & $put $address 4
+            & $put $segment[2] 4; & $put $segment[2] 4; & $put 4 4; & $put 4 4
+          }
+        }
+        foreach ($entry in $entries) {
+          & $put $entry[0] $word
+          & $put $entry[1] $word
+        }
+        $bytes.AddRange($strings)
+        [System.IO.File]::WriteAllBytes($Path, $bytes.ToArray())
+      }
+    }
+
+    BeforeEach {
+      $script:elfRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-provenance-elf-" + [guid]::NewGuid().ToString("N"))
+      New-Item -ItemType Directory -Force -Path $script:elfRoot | Out-Null
+    }
+
+    AfterEach {
+      Remove-Item -Recurse -Force $script:elfRoot -ErrorAction SilentlyContinue
+    }
+
+    It "reads the SONAME and every NEEDED entry, in order (<Bits>-bit, big-endian: <BigEndian>)" -ForEach @(
+      @{ Bits = 64; BigEndian = $false }
+      @{ Bits = 32; BigEndian = $true }
+    ) {
+      $path = Join-Path $script:elfRoot "libgnustep-gui.so.0.32.0"
+      New-GpTestDynamicElf -Path $path -Soname "libgnustep-gui.so.0.32" -Needed @("libobjc.so.4.6", "libgnustep-base.so.1.31", "libc.so.6") -Bits $Bits -BigEndian:$BigEndian
+      $names = Get-GpElfDynamicNames -Path $path
+      $names["soname"] | Should -BeExactly "libgnustep-gui.so.0.32"
+      $names["needed"] | Should -BeExactly @("libobjc.so.4.6", "libgnustep-base.so.1.31", "libc.so.6")
+    }
+
+    It "keeps a missing SONAME apart from a file with no declared names" {
+      $noSoname = Join-Path $script:elfRoot "libgnustep-back-032"
+      New-GpTestDynamicElf -Path $noSoname -Needed @("libobjc.so.4")
+      $names = Get-GpElfDynamicNames -Path $noSoname
+      $names | Should -Not -BeNullOrEmpty
+      $names["soname"] | Should -BeNullOrEmpty
+      ($names | ConvertTo-Json -Compress) | Should -BeExactly '{"soname":null,"needed":["libobjc.so.4"]}'
+
+      $noNeeded = Join-Path $script:elfRoot "libBlocksRuntime.so"
+      New-GpTestDynamicElf -Path $noNeeded -Soname "libBlocksRuntime.so"
+      (Get-GpElfDynamicNames -Path $noNeeded | ConvertTo-Json -Compress) | Should -BeExactly '{"soname":"libBlocksRuntime.so","needed":[]}'
+    }
+
+    It "returns nothing for a file that isn't ELF, has no dynamic section, or is damaged" {
+      $notElf = Join-Path $script:elfRoot "not-elf.dll"
+      Set-Content -Path $notElf -Value "MZ not an ELF file"
+      Get-GpElfDynamicNames -Path $notElf | Should -BeNullOrEmpty
+
+      $noDynamic = Join-Path $script:elfRoot "static.so"
+      New-GpTestElf -Path $noDynamic
+      Get-GpElfDynamicNames -Path $noDynamic | Should -BeNullOrEmpty
+
+      $damaged = Join-Path $script:elfRoot "damaged.so"
+      New-GpTestDynamicElf -Path $damaged -Soname "libdamaged.so" -BadNameOffset
+      Get-GpElfDynamicNames -Path $damaged | Should -BeNullOrEmpty
+    }
+
+    It "adds the names to the record beside the hash, without build machine paths" {
+      $library = Join-Path $script:elfRoot "libobjc.so.4.6"
+      New-GpTestDynamicElf -Path $library -Soname "libobjc.so.4.6" -Needed @("/home/builder/lib/libdispatch.so", "libc.so.6")
+      Set-Content -Path (Join-Path $script:elfRoot "libobjc-4.dll") -Value "a Windows build"
+      $files = @(Get-GpPayloadProvenanceFiles -PayloadRoot $script:elfRoot -LibraryPatterns @("libobjc*"))
+      $record = $files | Where-Object { $_.path -eq "libobjc.so.4.6" }
+      $record.sha256 | Should -BeExactly (Get-GpFileSha256 -Path $library)
+      $record.PSObject.Properties["elfBuildId"] | Should -Not -BeNullOrEmpty
+      $record.elfDeclared["needed"] | Should -BeExactly @("libdispatch.so", "libc.so.6")
+      ($files | Where-Object { $_.path -eq "libobjc-4.dll" }).PSObject.Properties["elfDeclared"] | Should -BeNullOrEmpty
+      (ConvertTo-Json @{ files = $files } -Depth 10) | Should -Not -Match "builder"
+    }
+  }
+
   It "reads the GNU build ID of 64-bit little-endian and 32-bit big-endian ELF files" {
     $root = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-provenance-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $root | Out-Null
