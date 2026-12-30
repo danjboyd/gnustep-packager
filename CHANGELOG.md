@@ -10,7 +10,9 @@
 ### Fixed
 - Updater: when two windows of an app that runs a process for each window have
   both prepared an update, restarting one no longer installs the other's. It
-  says so and stays open.
+  says so and stays open. If you ship your own helper, it must now copy the
+  plan's `execution.owner` to `apply.owner` in the state, or the app won't
+  install the update.
 
 ### Changed
 - Updater: copies that build `GPUpdaterCore` without its `Makefile` need to add

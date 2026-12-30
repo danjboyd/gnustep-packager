@@ -156,7 +156,8 @@ if (!GPUpdaterCaptureLaunchArguments(argc, argv)) {
 - It fails for more than 128 arguments, one over 32 KiB, more than 64 KiB in
   all, or text that isn't UTF-8. The app then restarts without arguments.
 - Until the next launch clears them, the arguments are in the update's plan and
-  script, which only the user can read. They aren't logged.
+  script, which only the user can read. They aren't logged. On a file system
+  without locks they stay until another update replaces them.
 - An argument that does something once, such as an import, does it again after
   an update.
 - If you set `helperStateDirectory`, it must be a folder only the user can
