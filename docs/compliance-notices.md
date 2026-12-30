@@ -26,6 +26,28 @@ The MSI backend now emits:
 - an artifact sidecar at `<artifact-base>.metadata.json` listing declared notice
   entries and bundled file paths
 
+## Runtime Library Licences
+The MSI and AppImage backends add the licence texts of the third-party
+libraries your stage step copied from the build machine. No manifest entry is
+needed.
+
+- Each `.dll` or `.so` in the package is matched to the installed package that
+  owns it: with `pacman` on Windows (MSYS2), and with `dpkg` on Debian and
+  Ubuntu. The file has to be the installed one. A stripped or relinked Linux
+  copy still counts, if it has a build ID.
+- That package's licence files go to `metadata/licenses/runtime/<package>/`
+  (under your `payload.metadataRoot`), and `THIRD-PARTY-NOTICES.txt` lists the
+  package. Debian's copyright files refer to longer texts, which go to
+  `metadata/licenses/runtime/common-licenses/`.
+- Libraries with no match are listed in a warning, which doesn't fail the
+  build. They include your own libraries, those from a toolchain that no
+  package owns, and all of them on a build machine without `pacman` or `dpkg`.
+  Stage their licence files and list them in `compliance.runtimeNotices`,
+  unless your notices already cover them.
+
+This covers the licence texts only. Some licences ask for more, such as access
+to the source, and that stays with you. The DMG backend doesn't do this.
+
 ## Example
 
 ```json

@@ -1853,7 +1853,15 @@ function Prepare-GpMsiInstallTree {
   }
 
   $fontNotices = @(Write-GpMsiBundledFonts -Config $Config -InstallRoot $WorkPaths.InstallRoot -LogPath $LogPath)
-  $noticeReport = Write-GpMsiNoticeReport -Context $Context -Config $Config -InstallRoot $WorkPaths.InstallRoot -LogPath $LogPath -AdditionalEntries $fontNotices
+  $metadataRelative = ($Config.MetadataRootRelative -replace "\\", "/").Trim("/")
+  $runtimeLicenses = Copy-GpRuntimeLibraryLicenses -PackageRoot $WorkPaths.InstallRoot -Platform "windows" -LicenseDirectory $(if ([string]::IsNullOrWhiteSpace($metadataRelative) -or $metadataRelative -eq ".") { "licenses" } else { "$metadataRelative/licenses" })
+  Write-GpMsiLogLine -LogPath $LogPath -Message ("Copied the licence texts of {0} runtime package(s)." -f @($runtimeLicenses.Entries).Count)
+  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing
+  if ($null -ne $licenseWarning) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: " + $licenseWarning)
+    Write-Warning $licenseWarning -WarningAction Continue
+  }
+  $noticeReport = Write-GpMsiNoticeReport -Context $Context -Config $Config -InstallRoot $WorkPaths.InstallRoot -LogPath $LogPath -AdditionalEntries (@($fontNotices) + @($runtimeLicenses.Entries))
   $metadataRoot = Ensure-GpDirectory -Path (Resolve-GpPathRelativeToBase -BasePath $WorkPaths.InstallRoot -Path $Config.MetadataRootRelative)
   $updateRuntimeConfigPath = Write-GpUpdateRuntimeConfig -Context $Context -Backend "msi" -MetadataRoot $metadataRoot -LauncherRelativePath $Config.LauncherFileName
   if (-not [string]::IsNullOrWhiteSpace($updateRuntimeConfigPath)) {
