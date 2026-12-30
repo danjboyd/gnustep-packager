@@ -2,12 +2,33 @@
 
 ## Unreleased
 
+## v0.1.27
+
+### Upgrading
+Change `@v0.1.26` to `@v0.1.27` in your `uses:` lines. No manifest has to
+change. Your packages get larger by the licence texts, and the build may warn
+about libraries that have none.
+
 ### Added
 - MSI and AppImage packages now carry the licence texts of the third-party
-  runtime libraries in them, taken from the MSYS2, Debian or Ubuntu package
-  or the GNUstep toolchain that each library came from, and
-  `THIRD-PARTY-NOTICES.txt` lists those packages. A warning names the libraries it finds no text for. No manifest has
-  to change. See `docs/compliance-notices.md`.
+  runtime libraries in them, taken from the MSYS2, Debian or Ubuntu package or
+  the GNUstep toolchain that each library came from. `THIRD-PARTY-NOTICES.txt`
+  lists those packages. See `docs/compliance-notices.md`.
+- A warning names each library without a licence text, and says whether no
+  installed package was found or the package has no licence file.
+
+### Known limits
+Read the warning in your own build. For each library it names, stage the
+licence file and list it in `compliance.runtimeNotices`. In a trial with one
+app these had no text:
+
+- **Linux:** `libBlocksRuntime.so`, `libdispatch.so`, `libgnustep-base.so`,
+  `libgnustep-gui.so` and `libobjc.so`, from the GNUstep toolchain.
+- **Windows:** `gnustep-base-1_31.dll`, `gnustep-gui-0.dll`,
+  `libBlocksRuntime.dll`, `libdispatch.dll`, `libcrypto-3-x64.dll`,
+  `libssl-3-x64.dll`, `libgif-7.dll`, `libgmp-10.dll`, `libgnutls-30.dll`,
+  `libhogweed-7.dll`, `libnettle-9.dll`, `libicudt78.dll`, `libicuin78.dll`,
+  `libicuuc78.dll`, `libidn2-0.dll` and `libp11-kit-0.dll`.
 
 ## v0.1.26
 
