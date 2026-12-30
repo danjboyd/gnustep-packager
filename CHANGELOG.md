@@ -47,6 +47,10 @@
   directory and replaces itself with the program.
   [docs/launch-contract.md](docs/launch-contract.md#restoring-the-callers-environment)
   has the details.
+- Provenance: each ELF file now has `elfDeclared`, with its SONAME and the
+  libraries it declares as NEEDED, so the record shows which Objective-C
+  runtime a library was linked with. It doesn't say which files are loaded at
+  run time. The existing fields are unchanged.
 
 ### Changed
 
