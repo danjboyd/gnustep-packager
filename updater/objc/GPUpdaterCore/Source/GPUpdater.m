@@ -31,7 +31,9 @@ BOOL GPUpdaterCaptureLaunchArguments(int argc, const char *const *argv) {
     char *end = NULL;
     long packaged = strtol(count, &end, 10);
     BOOL valid = count[0] >= '0' && count[0] <= '9' && *end == '\0' && packaged < argc;
-    // Not for the programs this app starts.
+    // Not for the programs this app starts. NSTask passes on the copy
+    // GNUstep made of the environment at startup.
+    [[NSProcessInfo processInfo] setValue:nil inEnvironment:@"GP_LAUNCHER_ARGUMENT_COUNT"];
     unsetenv("GP_LAUNCHER_ARGUMENT_COUNT");
     if (!valid) return NO;
     first += (int)packaged;

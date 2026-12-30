@@ -7,6 +7,11 @@
   at startup restarts after an update with the arguments the user gave. Apps
   that don't call it restart without arguments, as before.
 
+### Fixed
+- Updater: when two windows of an app that runs a process for each window have
+  both prepared an update, restarting one no longer installs the other's. It
+  says so and stays open.
+
 ### Changed
 - Updater: copies that build `GPUpdaterCore` without its `Makefile` need to add
   `Source/GPUpdaterPrivateFile.m`.

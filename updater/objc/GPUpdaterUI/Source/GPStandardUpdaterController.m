@@ -37,7 +37,7 @@ static NSString * const GPUpdaterHelperStatusManualActionRequired = @"manualActi
 - (void)_runInstallFailedAlert:(GPUpdaterApplyOutcome *)outcome;
 - (void)_openReleaseNotesURL:(NSURL *)releaseNotesURL;
 - (void)_beginPrepareForResult:(GPUpdateCheckResult *)result;
-- (BOOL)_launchHelperMode:(NSString *)mode;
+- (BOOL)_launchHelperMode:(NSString *)mode script:(NSString *)scriptPath;
 - (void)_beginPollingHelperState;
 - (void)_pollHelperState:(NSTimer *)timer;
 - (void)_stopPollingHelperState;
@@ -527,6 +527,14 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   }
 
   NSString *stateRoot = [self _helperStateRoot];
+  if ([stateRoot length] == 0) {
+    // NSTemporaryDirectory() is nil when it can't be made private to the user.
+    NSError *error = [NSError errorWithDomain:@"GPUpdaterUIErrorDomain"
+                                         code:5
+                                     userInfo:[NSDictionary dictionaryWithObject:@"There is no private folder to download the update to." forKey:NSLocalizedDescriptionKey]];
+    [self _presentError:error];
+    return;
+  }
   [[NSFileManager defaultManager] createDirectoryAtPath:stateRoot withIntermediateDirectories:YES attributes:nil error:NULL];
 
   NSString *statePath = [stateRoot stringByAppendingPathComponent:@"update-state.json"];
@@ -550,7 +558,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
 
   _prepareInProgress = YES;
   [self _showProgressPanelWithMessage:@"Preparing update..."];
-  if (![self _launchHelperMode:GPUpdaterHelperModePrepare]) {
+  if (![self _launchHelperMode:GPUpdaterHelperModePrepare script:nil]) {
     [self _dismissProgressPanel];
     _prepareInProgress = NO;
     return;
@@ -558,7 +566,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   [self _beginPollingHelperState];
 }
 
-- (BOOL)_launchHelperMode:(NSString *)mode {
+- (BOOL)_launchHelperMode:(NSString *)mode script:(NSString *)scriptPath {
   NSString *helperPath = [self _resolvedHelperPath];
   if ([helperPath length] == 0) {
     return NO;
@@ -574,10 +582,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
     // An AppImage update is applied by the script the helper prepared,
     // with the system's shell: the helper is inside the AppImage, whose
     // mount goes when the app quits.
-    NSDictionary *apply = GPUpdaterUIDictionaryValue([[self _loadHelperState] objectForKey:@"apply"]);
-    NSString *scriptPath = GPUpdaterUIStringValue([apply objectForKey:@"script"]);
-    if ([scriptPath length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath:scriptPath] &&
-        [[NSFileManager defaultManager] isExecutableFileAtPath:@"/bin/sh"]) {
+    if ([scriptPath length] > 0) {
       launchPath = @"/bin/sh";
       arguments = [NSMutableArray arrayWithObjects:scriptPath, pidString, nil];
     }
@@ -682,12 +687,19 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
     // Recorded so the next launch can say what became of the install,
     // which happens after the app has quit.
     GPUpdateAsset *asset = [_pendingInstallResult asset];
-    [GPUpdaterApplyOutcome recordRequestInDirectory:[self _helperStateRoot]
-                                            version:[_pendingInstallResult latestVersion]
-                                            backend:[asset backend]
-                                        downloadURL:[asset URL]];
+    NSString *scriptPath = nil;
+    NSError *error = nil;
+    if (![GPUpdaterApplyOutcome claimInstallInDirectory:[self _helperStateRoot]
+                                                version:[_pendingInstallResult latestVersion]
+                                                backend:[asset backend]
+                                            downloadURL:[asset URL]
+                                                 script:&scriptPath
+                                                  error:&error]) {
+      [self _presentError:error];
+      return;
+    }
     // If the helper could not start, stay open so its error alert shows.
-    if ([self _launchHelperMode:GPUpdaterHelperModeApply]) {
+    if ([self _launchHelperMode:GPUpdaterHelperModeApply script:scriptPath]) {
       [[NSApplication sharedApplication] terminate:nil];
     } else {
       [GPUpdaterApplyOutcome removeRequestInDirectory:[self _helperStateRoot]];

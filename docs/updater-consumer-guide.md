@@ -157,6 +157,10 @@ if (!GPUpdaterCaptureLaunchArguments(argc, argv)) {
   all, or text that isn't UTF-8. The app then restarts without arguments.
 - Until the next launch clears them, the arguments are in the update's plan and
   script, which only the user can read. They aren't logged.
+- An argument that does something once, such as an import, does it again after
+  an update.
+- If you set `helperStateDirectory`, it must be a folder only the user can
+  write to: the update is run from there.
 - On Windows the app still restarts without arguments.
 
 ## Customization Hooks

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compile and exercise startup capture and the real generated replacement script."""
-import json, os, shlex, shutil, subprocess, tempfile, time, unittest
+import hashlib, json, os, shlex, shutil, subprocess, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 class Relaunch(unittest.TestCase):
@@ -42,7 +42,7 @@ class Relaunch(unittest.TestCase):
     def test_empty_arguments(self):
         p=self.probe_run('capture'); self.assertEqual(p.returncode,0); self.assertEqual(json.loads(p.stdout),[])
     def test_original_vector(self):
-        args=['-GSTheme','Sombre','two words',"a'b",'"quoted"','-leading','','$(touch SHOULD_NOT_EXIST)','λ']
+        args=['-GSTheme','Sombre','two words','line\nbreak','trailing\n','back\\slash\\',"a'b",'"quoted"','-leading','','$(touch SHOULD_NOT_EXIST)','λ']
         p=self.probe_run('capture',*args);self.assertEqual(p.returncode,0);self.assertEqual(json.loads(p.stdout),args)
     def test_oversized_argument(self):
         p=self.probe_run('capture','x'*32769);self.assertEqual(p.returncode,2);self.assertEqual(p.stdout,'');self.assertNotIn('xxxx',p.stderr)
@@ -63,7 +63,7 @@ class Relaunch(unittest.TestCase):
     def test_replacement_and_exact_relaunch(self):
         with tempfile.TemporaryDirectory(prefix='gp-apply-') as d:
             d=Path(d); current=d/'installed app'; downloaded=d/'download'; output=d/'argv.json'
-            args=['-GSTheme','Sombre','two words',"a'b",'"quoted"','-leading','','$(touch SHOULD_NOT_EXIST)','λ']
+            args=['-GSTheme','Sombre','two words','line\nbreak','trailing\n','back\\slash\\',"a'b",'"quoted"','-leading','','$(touch SHOULD_NOT_EXIST)','λ']
             current.write_text('old'); current.chmod(0o755)
             downloaded.write_text('#!/usr/bin/python3\nimport json,sys\njson.dump(sys.argv[1:],open('+repr(str(output))+',"w"))\n')
             p=self.probe_run('script',str(d),str(current),str(downloaded),*args);self.assertEqual(p.returncode,0,p.stderr)
@@ -94,4 +94,92 @@ class Relaunch(unittest.TestCase):
                 self.assertFalse(plan.exists())
             finally:
                 if sleeper.poll() is None: sleeper.terminate();sleeper.wait()
+    # The signed test release in tests/shared/UpdaterHelperRuntime.Tests.ps1.
+    PAYLOAD=b'not really an AppImage'
+    def make_plan(self, d):
+        text=(ROOT/'tests/shared/UpdaterHelperRuntime.Tests.ps1').read_text()
+        value=lambda name: text.split('$script:'+name+' = "',1)[1].split('"',1)[0]
+        asset=d/'asset'; asset.write_bytes(self.PAYLOAD)
+        plan=d/'plan-template.json'
+        plan.write_text(json.dumps({'formatVersion':1,
+            'package':{'id':'com.example.MyGNUstepApp','backend':'appimage','currentVersion':'1.2.2','channel':'stable','publicEDKey':value('testPublicEDKey')},
+            'release':{'version':'1.2.3'},
+            'asset':{'backend':'appimage','platform':'linux-x64','kind':'appimage','name':'MyGNUstepApp-1.2.3-x86_64.AppImage','url':asset.as_uri(),
+                'sha256':hashlib.sha256(self.PAYLOAD).hexdigest(),'edSignature':value('appImageEdSignature'),'versionSignature':value('appImageVersionSignature')}}))
+        work=d/'work'; work.mkdir(); app=d/'app'; app.mkdir(); current=app/'My.AppImage'; current.write_text('old')
+        return plan,work,current
+    def window(self, plan, work, current, *args):
+        p=subprocess.Popen([str(self.probe),'window',str(work),str(current),str(plan),*args],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait(), p.stdin.close(), p.stdout.close()))
+        self.assertEqual(p.stdout.readline(),'ready\n')
+        return p
+    def restart(self, p):
+        p.stdin.write('\n'); p.stdin.flush()
+        answer=p.stdout.readline(); p.wait(timeout=10); return answer
+    def wait_for_state(self, work, status):
+        for _ in range(200):
+            state=json.loads((work/'update-state.json').read_text())
+            if state['status']==status: return
+            time.sleep(.05)
+        self.fail('state is '+state['status'])
+    def test_one_window_installs_its_own_update(self):
+        with tempfile.TemporaryDirectory(prefix='gp-one-') as d:
+            plan,work,current=self.make_plan(Path(d))
+            a=self.window(plan,work,current,'of A')
+            script,=work.glob('downloads/*/apply-appimage.sh')
+            self.assertEqual(script.stat().st_mode & 0o777,0o600)
+            self.assertEqual(self.restart(a),'quit\n')
+            self.wait_for_state(work,'completed')
+            self.assertEqual(current.read_bytes(),self.PAYLOAD)
+    def test_a_window_does_not_install_another_ones_update(self):
+        for b_running in (True,False):
+            with self.subTest(b_running=b_running), tempfile.TemporaryDirectory(prefix='gp-two-') as d:
+                plan,work,current=self.make_plan(Path(d))
+                a=self.window(plan,work,current,'of A'); b=self.window(plan,work,current,'of B')
+                self.assertEqual(len(list(work.glob('downloads/*/apply-appimage.sh'))),2)
+                if not b_running: b.kill(); b.wait()
+                self.assertIn('refused: Another window',self.restart(a))
+                self.assertFalse((work/'apply-request.json').exists())
+                self.assertEqual(current.read_text(),'old')
+                if b_running:
+                    self.assertEqual(self.restart(b),'quit\n'); self.wait_for_state(work,'completed')
+                    self.assertEqual(current.read_bytes(),self.PAYLOAD)
+    def test_late_state_of_another_window_is_refused(self):
+        # B's helper finishes after A has written its plan.
+        with tempfile.TemporaryDirectory(prefix='gp-late-') as d:
+            plan,work,current=self.make_plan(Path(d))
+            b=self.window(plan,work,current,'of B'); late=(work/'update-state.json').read_text()
+            a=self.window(plan,work,current,'of A'); (work/'update-state.json').write_text(late)
+            self.assertIn('refused: Another window',self.restart(a))
+    def test_missing_script_is_refused(self):
+        with tempfile.TemporaryDirectory(prefix='gp-gone-') as d:
+            plan,work,current=self.make_plan(Path(d))
+            a=self.window(plan,work,current,'of A')
+            for script in work.glob('downloads/*/apply-appimage.sh'): script.unlink()
+            self.assertIn('refused: The prepared update is no longer there',self.restart(a))
+    def test_next_launch_clears_the_arguments_whatever_the_status(self):
+        for status in ('failed','downloading','preparing','manualActionRequired','readyToApply',None):
+            with self.subTest(status=status), tempfile.TemporaryDirectory(prefix='gp-clear-') as d:
+                d=Path(d); run=d/'downloads'/'run'; run.mkdir(parents=True)
+                holders=[d/'update-plan.json',d/'update-plan.json.Ab12Cd',run/'apply-appimage.sh',run/'apply-appimage.sh.Ab12Cd']
+                for f in holders: f.write_text('{}')
+                payload=run/'update.AppImage'; payload.write_text('new')
+                if status: (d/'update-state.json').write_text(json.dumps({'status':status}))
+                owner=subprocess.Popen(['sleep','30'])
+                try:
+                    holders[0].write_text(json.dumps({'execution':{'owner':{'pid':owner.pid}}}))
+                    self.assertEqual(self.probe_run('cleanup',str(d)).returncode,0)
+                    self.assertTrue(all(f.exists() for f in holders))
+                finally: owner.terminate();owner.wait()
+                self.assertEqual(self.probe_run('cleanup',str(d)).returncode,0)
+                self.assertEqual([f.name for f in holders if f.exists()],[])
+                # A download the user still has to install by hand stays.
+                self.assertEqual(payload.exists(),status!='readyToApply')
+    def test_abandoned_install_loses_its_arguments(self):
+        with tempfile.TemporaryDirectory(prefix='gp-stale-') as d:
+            d=Path(d); plan=d/'update-plan.json'; plan.write_text('{}'); request=d/'apply-request.json'; request.write_text('{}')
+            (d/'update-state.json').write_text('{"status": "applying"}')
+            self.assertEqual(self.probe_run('cleanup',str(d)).returncode,0); self.assertTrue(plan.exists())
+            old=time.time()-3600; os.utime(request,(old,old))
+            self.assertEqual(self.probe_run('cleanup',str(d)).returncode,0); self.assertFalse(plan.exists())
 if __name__=='__main__': unittest.main(verbosity=2)
