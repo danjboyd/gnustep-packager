@@ -150,6 +150,8 @@ Describe "MSI validation guard" {
   }
 
   It "refuses when the install folder can't be read" {
+    # Pester 6 needs a default for calls the filter doesn't match.
+    Mock Test-Path { $true }
     Mock Test-Path { throw "injected: access denied" } -ParameterFilter { $ErrorAction -eq "Stop" }
 
     Get-GpGuardFailure | Should -BeLike "*can't tell*injected: access denied*"
