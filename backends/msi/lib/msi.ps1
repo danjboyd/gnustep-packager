@@ -1856,7 +1856,7 @@ function Prepare-GpMsiInstallTree {
   $metadataRelative = ($Config.MetadataRootRelative -replace "\\", "/").Trim("/")
   $runtimeLicenses = Copy-GpRuntimeLibraryLicenses -PackageRoot $WorkPaths.InstallRoot -Platform "windows" -DeclaredEntries @(Get-GpMsiRuntimeNoticeEntries -Context $Context -InstallRoot $WorkPaths.InstallRoot) -LicenseDirectory $(if ([string]::IsNullOrWhiteSpace($metadataRelative) -or $metadataRelative -eq ".") { "licenses" } else { "$metadataRelative/licenses" })
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Copied the licence texts of {0} runtime package(s)." -f @($runtimeLicenses.Entries).Count)
-  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing
+  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing -WithoutText $runtimeLicenses.WithoutText
   if ($null -ne $licenseWarning) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: " + $licenseWarning)
     Write-Warning $licenseWarning -WarningAction Continue

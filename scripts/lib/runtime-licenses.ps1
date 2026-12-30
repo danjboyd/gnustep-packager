@@ -201,8 +201,9 @@ function Select-GpUncoveredLibraryNames {
 }
 
 # Copies the licence texts of the libraries in PackageRoot to
-# <LicenseDirectory>/runtime/<package>/. Returns the notice entries, and the
-# libraries whose package or licence text wasn't found.
+# <LicenseDirectory>/runtime/<package>/. Returns the notice entries, the
+# libraries no installed package has (Missing), and those whose package has no
+# licence file (WithoutText).
 function Copy-GpRuntimeLibraryLicenses {
   param(
     [Parameter(Mandatory = $true)]
@@ -224,7 +225,7 @@ function Copy-GpRuntimeLibraryLicenses {
   $libraries = @(Get-ChildItem -LiteralPath $PackageRoot -Recurse -File -Force |
     Where-Object { $_.Name -match $pattern -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
     Sort-Object -Property FullName)
-  $none = [pscustomobject]@{ Entries = @(); Missing = @() }
+  $none = [pscustomobject]@{ Entries = @(); Missing = @(); WithoutText = @() }
   if ($libraries.Count -eq 0) {
     return $none
   }
@@ -275,13 +276,14 @@ function Copy-GpRuntimeLibraryLicenses {
     $owned[$owner.Package].Libraries.Add($library.Name) | Out-Null
   }
   if ($owned.Count -eq 0) {
-    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared) }
+    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared); WithoutText = @() }
   }
 
   $details = Get-GpInstalledPackageDetails -PacmanPath $pacmanPath -Packages ([string[]]@($owned.Keys))
   $runtimeRelative = $LicenseDirectory.Trim("/") + "/runtime"
   $entries = [System.Collections.Generic.List[psobject]]::new()
   $common = @{}
+  $withoutText = [System.Collections.Generic.List[string]]::new()
   foreach ($package in @($owned.Keys | Sort-Object)) {
     # Debian's names carry the architecture: libcairo2:amd64.
     $plainName = $package -replace ':.*$', ''
@@ -292,7 +294,7 @@ function Copy-GpRuntimeLibraryLicenses {
     }
     $files = @($files | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     if ($files.Count -eq 0) {
-      foreach ($name in $owned[$package].Libraries) { $missing.Add($name) | Out-Null }
+      foreach ($name in $owned[$package].Libraries) { $withoutText.Add($name) | Out-Null }
       continue
     }
 
@@ -341,16 +343,26 @@ function Copy-GpRuntimeLibraryLicenses {
     }
   }
 
-  return [pscustomobject]@{ Entries = @($entries.ToArray()); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared) }
+  return [pscustomobject]@{
+    Entries = @($entries.ToArray())
+    Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared)
+    WithoutText = [string[]]@(Select-GpUncoveredLibraryNames -Names $withoutText.ToArray() -Declared $declared)
+  }
 }
 
 function Get-GpMissingLicenseWarning {
   param(
-    [string[]]$Missing = @()
+    [string[]]$Missing = @(),
+    [string[]]$WithoutText = @()
   )
 
-  if (@($Missing).Count -eq 0) {
+  $count = @($Missing).Count + @($WithoutText).Count
+  if ($count -eq 0) {
     return $null
   }
-  return ("No licence text was found for {0} runtime librar{1} in this package: {2}. Unless your own notices cover them, stage their licence files and list them in compliance.runtimeNotices." -f $Missing.Count, $(if ($Missing.Count -eq 1) { "y" } else { "ies" }), [string]::Join(", ", $Missing))
+  $reasons = @(
+    if (@($Missing).Count -gt 0) { "Not found in an installed package: {0}." -f [string]::Join(", ", $Missing) }
+    if (@($WithoutText).Count -gt 0) { "The installed package has no licence file: {0}." -f [string]::Join(", ", $WithoutText) }
+  )
+  return ("No licence text was found for {0} runtime librar{1} in this package. {2} Unless your own notices cover them, stage their licence files and list them in compliance.runtimeNotices." -f $count, $(if ($count -eq 1) { "y" } else { "ies" }), [string]::Join(" ", $reasons))
 }

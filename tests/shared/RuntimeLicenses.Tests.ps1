@@ -87,7 +87,10 @@ Describe "Licence texts of runtime libraries" {
     $result.Entries[3].Version | Should -BeNullOrEmpty
     $result.Entries[3].Source | Should -Match "zlib1.dll.*installed version 1.4-4, which may differ"
     @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp", "clang-libpng", "clang-zlib")
-    $result.Missing | Should -Be @("libicudt78.dll", "libsilent-1.dll")
+    $result.Missing | Should -Be @("libicudt78.dll")
+    $result.WithoutText | Should -Be @("libsilent-1.dll")
+    Get-GpMissingLicenseWarning -Missing $result.Missing -WithoutText $result.WithoutText |
+      Should -Match "2 runtime libraries.*installed package: libicudt78\.dll\. .*no licence file: libsilent-1\.dll\."
   }
 
   It "takes them from the Debian package, with the common licences it refers to" -Skip:$IsWindows {
@@ -148,7 +151,7 @@ Describe "Licence texts of runtime libraries" {
     $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows"
     @($result.Entries).Count | Should -Be 0
     $result.Missing | Should -Be @("a.dll")
-    Get-GpMissingLicenseWarning -Missing $result.Missing | Should -Match "1 runtime library .*: a\.dll\."
+    Get-GpMissingLicenseWarning -Missing $result.Missing | Should -Match "1 runtime library .*installed package: a\.dll\."
   }
 
   It "says nothing for a package without libraries" {

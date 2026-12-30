@@ -2395,7 +2395,7 @@ function Prepare-GpAppDir {
   $metadataRelative = ($Config.MetadataRootRelative -replace "\\", "/").Trim("/")
   $runtimeLicenses = Copy-GpRuntimeLibraryLicenses -PackageRoot (Join-Path $WorkPaths.AppDirRoot "usr") -Platform "linux" -DeclaredEntries @(Get-GpAppImageRuntimeNoticeEntries -Context $Context -AppDirRoot $WorkPaths.AppDirRoot) -LicenseDirectory $(if ([string]::IsNullOrWhiteSpace($metadataRelative) -or $metadataRelative -eq ".") { "licenses" } else { "$metadataRelative/licenses" })
   Write-GpAppImageLogLine -LogPath $LogPath -Message ("Copied the licence texts of {0} runtime package(s)." -f @($runtimeLicenses.Entries).Count)
-  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing
+  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing -WithoutText $runtimeLicenses.WithoutText
   if ($null -ne $licenseWarning) {
     Write-GpAppImageLogLine -LogPath $LogPath -Message ("WARNING: " + $licenseWarning)
     Write-Warning $licenseWarning -WarningAction Continue

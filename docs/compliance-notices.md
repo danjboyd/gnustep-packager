@@ -44,8 +44,8 @@ needed.
   (under your `payload.metadataRoot`), and `THIRD-PARTY-NOTICES.txt` lists the
   package. Debian's copyright files refer to longer texts, which go to
   `metadata/licenses/runtime/common-licenses/`.
-- Libraries with no match are listed in a warning, which doesn't fail the
-  build. They include your own libraries, those from a toolchain that no
+- Libraries with no match, and those whose package has no licence file, are
+  listed in a warning, which doesn't fail the build. They include your own libraries, those from a toolchain that no
   package owns, and all of them on a build machine without `pacman` or `dpkg`.
   Stage their licence files and list them in `compliance.runtimeNotices`,
   unless your notices already cover them. A library named like a notice or its
