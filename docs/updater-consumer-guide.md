@@ -133,10 +133,31 @@ The standard UI layer behaves as follows:
   AppImage by hand, then clears the helper's state
 
 Vendored copies that build `GPUpdaterCore` without its `Makefile` need to add
-`Source/GPUpdaterApplyOutcome.m`, and those that build `GPUpdaterUI` without
+`Source/GPUpdaterApplyOutcome.m` and `Source/GPUpdaterPrivateFile.m`, and those that build `GPUpdaterUI` without
 its `Makefile` need `Source/GPUpdaterUIShell.c`. On Windows the UI opens URLs
 (release notes, the installer download) with `ShellExecuteW`, since GNUstep's
 `NSWorkspace` has no http(s) handler there; link the app with `-lshell32`.
+
+### Restarting With The Same Arguments (Linux AppImage)
+By default the app restarts with no arguments after an update. To restart it
+with the ones the user gave, such as a file to open, capture them first thing
+in `main`, before `NSApplicationMain` or anything that reads the defaults:
+
+```objc
+NSAutoreleasePool *pool = [NSAutoreleasePool new];
+if (!GPUpdaterCaptureLaunchArguments(argc, argv)) {
+  NSLog(@"The launch arguments can't be kept for an update.");
+}
+```
+
+- `launch.arguments` from the manifest are left out, since the new version's
+  `AppRun` adds its own. That needs an AppImage built with this version of the
+  packager or later.
+- It fails for more than 128 arguments, one over 32 KiB, more than 64 KiB in
+  all, or text that isn't UTF-8. The app then restarts without arguments.
+- Until the next launch clears them, the arguments are in the update's plan and
+  script, which only the user can read. They aren't logged.
+- On Windows the app still restarts without arguments.
 
 ## Customization Hooks
 `GPStandardUpdaterControllerDelegate` can override:

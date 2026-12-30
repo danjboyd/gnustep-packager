@@ -376,7 +376,7 @@ jobs:
       # With Apple's Foundation: there's no GNUstep on this runner.
       - name: Build The Update Owner Probe
         run: |
-          clang -fno-objc-arc -framework Foundation -Iupdater/objc/GPUpdaterCore/Headers -o update-owner-probe tests/fixtures/updater/apply-outcome-probe.m updater/objc/GPUpdaterCore/Source/GPUpdaterApplyOutcome.m
+          clang -fno-objc-arc -framework Foundation -Iupdater/objc/GPUpdaterCore/Headers -o update-owner-probe tests/fixtures/updater/apply-outcome-probe.m updater/objc/GPUpdaterCore/Source/GPUpdaterApplyOutcome.m updater/objc/GPUpdaterCore/Source/GPUpdaterPrivateFile.m
           if ($LASTEXITCODE -ne 0) { throw "The update owner probe did not build (exit $LASTEXITCODE)" }
           "GP_UPDATE_OWNER_PROBE_PATH=$((Get-Item update-owner-probe).FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 

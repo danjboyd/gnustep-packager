@@ -362,6 +362,9 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   NSMutableDictionary *execution = [NSMutableDictionary dictionary];
   [execution setObject:statePath forKey:@"stateFile"];
   [execution setObject:stateRoot forKey:@"workingRoot"];
+#if !defined(_WIN32)
+  [execution setObject:GPUpdaterLaunchArguments() forKey:@"relaunchArguments"];
+#endif
   if ([relaunchPath length] > 0) {
     [execution setObject:relaunchPath forKey:@"relaunchExecutablePath"];
   }

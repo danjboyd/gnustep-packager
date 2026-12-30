@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+- Updater (Linux AppImage): an app that calls `GPUpdaterCaptureLaunchArguments`
+  at startup restarts after an update with the arguments the user gave. Apps
+  that don't call it restart without arguments, as before.
+
+### Changed
+- Updater: copies that build `GPUpdaterCore` without its `Makefile` need to add
+  `Source/GPUpdaterPrivateFile.m`.
+
 ## v0.1.26
 
 ### Upgrading

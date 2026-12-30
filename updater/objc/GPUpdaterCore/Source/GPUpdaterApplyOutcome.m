@@ -1,4 +1,5 @@
 #import "GPUpdaterApplyOutcome.h"
+#import "GPUpdaterPrivateFile.h"
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -408,7 +409,8 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
     }
     return NO;
   }
-  BOOL written = [data writeToFile:[directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName] atomically:YES];
+  // It can hold the arguments the app was started with.
+  BOOL written = GPUpdaterWritePrivateData(data, [directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName]);
   if (written) {
     // An earlier update's request would be taken for this one's.
     [self removeRequestInDirectory:directory];
@@ -453,7 +455,6 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
       if ([GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"]) {
         [self clearDirectory:directory];
         [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"downloads"] error:NULL];
-        [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"apply-appimage.sh"] error:NULL];
       }
     }
   }
@@ -474,7 +475,7 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
     return;
   }
 
-  NSEnumerator *enumerator = [[NSArray arrayWithObjects:GPApplyOutcomeRequestFileName, GPApplyOutcomeStateFileName, GPApplyOutcomePlanFileName, nil] objectEnumerator];
+  NSEnumerator *enumerator = [[NSArray arrayWithObjects:GPApplyOutcomeRequestFileName, GPApplyOutcomeStateFileName, GPApplyOutcomePlanFileName, @"apply-appimage.sh", nil] objectEnumerator];
   NSString *name = nil;
   while ((name = [enumerator nextObject]) != nil) {
     [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:name] error:NULL];

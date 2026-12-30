@@ -57,6 +57,10 @@ Example document:
 }
 ```
 
+`execution.relaunchArguments` is optional: an array of strings the app is
+restarted with, used for AppImages only. The helper refuses a list that isn't
+valid (see `updater-consumer-guide.md` for the limits).
+
 Reference fixture:
 
 - `updater/contracts/helper-plan.example.json`

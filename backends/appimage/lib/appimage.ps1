@@ -2212,6 +2212,8 @@ function Write-GpAppImageAppRun {
     }
   }
 
+  # For the updater, which restarts the app with the user's arguments only.
+  $lines.Add('unset GP_LAUNCHER_ARGUMENT_COUNT') | Out-Null
   if (@($launch.Arguments).Count -gt 0) {
     $baseArguments = @(
       foreach ($argument in @($launch.Arguments)) {
@@ -2219,6 +2221,7 @@ function Write-GpAppImageAppRun {
       }
     )
     $lines.Add(('set -- ' + ([string]::Join(" ", $baseArguments)) + ' "$@"')) | Out-Null
+    $lines.Add('export GP_LAUNCHER_ARGUMENT_COUNT=' + $baseArguments.Count) | Out-Null
   }
 
   $lines.Add('exec "$ENTRY_PATH" "$@"') | Out-Null
@@ -2261,7 +2264,7 @@ function Write-GpAppImageHostToolWrappers {
   )
   $removeMarkers = @(
     'for gp_var in $(env | sed -n ''s/^\(GP_HOST_[A-Za-z0-9_]*\)=.*/\1/p''); do unset "$gp_var"; done'
-    'unset GP_HOST_VARS GP_HOST_UNSET GP_HOST_PWD APPDIR APPIMAGE ARGV0 OWD gp_var'
+    'unset GP_HOST_VARS GP_HOST_UNSET GP_HOST_PWD GP_LAUNCHER_ARGUMENT_COUNT APPDIR APPIMAGE ARGV0 OWD gp_var'
   )
 
   $xdgOpen = @(
