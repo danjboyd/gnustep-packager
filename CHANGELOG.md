@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- MSI and AppImage packages now carry the licence texts of the third-party
+  runtime libraries in them, taken from the MSYS2, Debian or Ubuntu package
+  or the GNUstep toolchain that each library came from, and
+  `THIRD-PARTY-NOTICES.txt` lists those packages. A warning names the libraries it finds no text for. No manifest has
+  to change. See `docs/compliance-notices.md`.
+
 ## v0.1.26
 
 ### Upgrading

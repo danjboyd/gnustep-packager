@@ -3,6 +3,8 @@ $ErrorActionPreference = "Stop"
 
 # Host-dependency planning and the MSYS2 and apt installers: host-setup.ps1.
 . (Join-Path $PSScriptRoot "host-setup.ps1")
+# The licence texts of bundled runtime libraries: runtime-licenses.ps1.
+. (Join-Path $PSScriptRoot "runtime-licenses.ps1")
 
 function Get-GpToolRoot {
   return (Resolve-Path (Join-Path $PSScriptRoot "..\\..")).Path
