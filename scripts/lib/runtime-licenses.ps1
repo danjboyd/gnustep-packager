@@ -54,8 +54,7 @@ function Add-GpInstalledLibraryCandidate {
     [string]$Path
   )
 
-  # Either separator: Join-Path writes "\" on Windows.
-  $name = [System.IO.Path]::GetFileName($Path)
+  $name = $Path.Substring($Path.LastIndexOf("/") + 1)
   if (-not $Candidates.ContainsKey($name)) {
     $Candidates[$name] = [System.Collections.Generic.List[psobject]]::new()
   }
@@ -80,7 +79,7 @@ function Get-GpDpkgLibraryIndex {
       Add-GpInstalledLibraryCandidate -Candidates $candidates -Package $owner -Path $path
     }
   }
-  return [pscustomobject]@{ Candidates = $candidates; Licenses = $null }
+  return [pscustomobject]@{ Root = ""; Candidates = $candidates; Licenses = @{} }
 }
 
 function Get-GpPacmanLibraryIndex {
@@ -106,7 +105,7 @@ function Get-GpPacmanLibraryIndex {
     $path = $line.Substring($space + 1)
     if ($path.EndsWith(".dll", [System.StringComparison]::OrdinalIgnoreCase)) {
       if ($wanted.ContainsKey($path.Substring($path.LastIndexOf("/") + 1))) {
-        Add-GpInstalledLibraryCandidate -Candidates $candidates -Package $line.Substring(0, $space) -Path (Join-Path $root $path.TrimStart("/"))
+        Add-GpInstalledLibraryCandidate -Candidates $candidates -Package $line.Substring(0, $space) -Path $path
       }
     } elseif ($path.Contains("/share/licenses/") -or $path -match '/share/doc/.+/(COPYING|LICEN[CS]E|COPYRIGHT)[^/]*$') {
       # Some packages keep theirs with the documentation.
@@ -114,10 +113,45 @@ function Get-GpPacmanLibraryIndex {
       if (-not $licenses.ContainsKey($package)) {
         $licenses[$package] = [System.Collections.Generic.List[string]]::new()
       }
-      $licenses[$package].Add((Join-Path $root $path.TrimStart("/"))) | Out-Null
+      $licenses[$package].Add($path) | Out-Null
     }
   }
-  return [pscustomobject]@{ Candidates = $candidates; Licenses = $licenses }
+  return [pscustomobject]@{ Root = $root; Candidates = $candidates; Licenses = $licenses }
+}
+
+# The package a DLL came from, and where to read its licence texts. The DLL may
+# be the installed one, or the copy in a toolchain such as gnustep-cli-new's:
+# that has MSYS2's packages, often in other versions than the installed ones,
+# but no package database. Its own licence files are the right ones then. For
+# any other build, the installed package that has a DLL of the same name, which
+# carries the ABI version, is the best source there is.
+function Find-GpMsys2LibraryOwner {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Packaged,
+    [Parameter(Mandatory = $true)]
+    [psobject[]]$Candidates,
+    [Parameter(Mandatory = $true)]
+    [psobject]$Index,
+    [string]$ToolchainRoot
+  )
+
+  foreach ($candidate in $Candidates) {
+    if (Test-GpSameLibrary -Packaged $Packaged -Installed (Join-Path $Index.Root $candidate.Path.TrimStart("/"))) {
+      return [pscustomobject]@{ Package = $candidate.Package; Root = $Index.Root; Origin = "installed" }
+    }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ToolchainRoot)) {
+    foreach ($candidate in $Candidates) {
+      if (Test-GpSameLibrary -Packaged $Packaged -Installed (Join-Path $ToolchainRoot $candidate.Path.TrimStart("/"))) {
+        $texts = @(if ($Index.Licenses.ContainsKey($candidate.Package)) { $Index.Licenses[$candidate.Package] })
+        if (@($texts | Where-Object { Test-Path -LiteralPath (Join-Path $ToolchainRoot $_.TrimStart("/")) -PathType Leaf }).Count -gt 0) {
+          return [pscustomobject]@{ Package = $candidate.Package; Root = $ToolchainRoot; Origin = "toolchain" }
+        }
+      }
+    }
+  }
+  return [pscustomobject]@{ Package = $Candidates[0].Package; Root = $Index.Root; Origin = "name" }
 }
 
 # Package -> version, licence and homepage.
@@ -156,6 +190,16 @@ function Get-GpInstalledPackageDetails {
   return $details
 }
 
+function Select-GpUncoveredLibraryNames {
+  param(
+    [string[]]$Names = @(),
+    [Parameter(Mandatory = $true)]
+    [hashtable]$Declared
+  )
+
+  return @($Names | Where-Object { -not $Declared.ContainsKey([System.IO.Path]::GetFileNameWithoutExtension($_)) } | Sort-Object -Unique)
+}
+
 # Copies the licence texts of the libraries in PackageRoot to
 # <LicenseDirectory>/runtime/<package>/. Returns the notice entries, and the
 # libraries whose package or licence text wasn't found.
@@ -169,6 +213,9 @@ function Copy-GpRuntimeLibraryLicenses {
     [Parameter(Mandatory = $true)]
     [ValidateSet("windows", "linux")]
     [string]$Platform,
+    # The manifest's own notices: a library named like one is covered by it.
+    [object[]]$DeclaredEntries = @(),
+    [string]$ToolchainRoot = $env:GP_GNUSTEP_CLI_ROOT,
     [string]$DocumentationRoot = "/usr/share/doc",
     [string]$CommonLicenseRoot = "/usr/share/common-licenses"
   )
@@ -184,7 +231,7 @@ function Copy-GpRuntimeLibraryLicenses {
 
   $names = [string[]]@($libraries | ForEach-Object { $_.Name } | Sort-Object -Unique)
   $pacmanPath = $null
-  $index = [pscustomobject]@{ Candidates = @{}; Licenses = @{} }
+  $index = [pscustomobject]@{ Root = ""; Candidates = @{}; Licenses = @{} }
   if ($Platform -eq "windows") {
     $pacmanPath = Get-GpMsys2PacmanPath
     if (-not [string]::IsNullOrWhiteSpace($pacmanPath)) {
@@ -194,24 +241,41 @@ function Copy-GpRuntimeLibraryLicenses {
     $index = Get-GpDpkgLibraryIndex -Names $names
   }
 
+  $declared = @{}
+  foreach ($entry in $DeclaredEntries) {
+    $declared[[string]$entry.Name] = $true
+    if (-not [string]::IsNullOrWhiteSpace($entry.StageRelativePath)) {
+      $declared[[System.IO.Path]::GetFileNameWithoutExtension([string]$entry.StageRelativePath)] = $true
+    }
+  }
+
+  # Package -> its libraries here, and where its licence texts come from.
   $owned = [ordered]@{}
   $missing = [System.Collections.Generic.List[string]]::new()
   foreach ($library in $libraries) {
     $owner = $null
     if ($index.Candidates.ContainsKey($library.Name)) {
-      $owner = $index.Candidates[$library.Name] | Where-Object { Test-GpSameLibrary -Packaged $library.FullName -Installed $_.Path } | Select-Object -First 1
+      $named = [psobject[]]@($index.Candidates[$library.Name])
+      if ($Platform -eq "windows") {
+        $owner = Find-GpMsys2LibraryOwner -Packaged $library.FullName -Candidates $named -Index $index -ToolchainRoot $ToolchainRoot
+      } else {
+        $same = @($named | Where-Object { Test-GpSameLibrary -Packaged $library.FullName -Installed $_.Path } | Select-Object -First 1)
+        if ($same.Count -gt 0) {
+          $owner = [pscustomobject]@{ Package = $same[0].Package; Root = ""; Origin = "installed" }
+        }
+      }
     }
     if ($null -eq $owner) {
       $missing.Add($library.Name) | Out-Null
       continue
     }
     if (-not $owned.Contains($owner.Package)) {
-      $owned[$owner.Package] = [System.Collections.Generic.List[string]]::new()
+      $owned[$owner.Package] = [pscustomobject]@{ Libraries = [System.Collections.Generic.List[string]]::new(); Root = $owner.Root; Origin = $owner.Origin }
     }
-    $owned[$owner.Package].Add($library.Name) | Out-Null
+    $owned[$owner.Package].Libraries.Add($library.Name) | Out-Null
   }
   if ($owned.Count -eq 0) {
-    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@($missing | Sort-Object -Unique) }
+    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared) }
   }
 
   $details = Get-GpInstalledPackageDetails -PacmanPath $pacmanPath -Packages ([string[]]@($owned.Keys))
@@ -222,13 +286,13 @@ function Copy-GpRuntimeLibraryLicenses {
     # Debian's names carry the architecture: libcairo2:amd64.
     $plainName = $package -replace ':.*$', ''
     if ($Platform -eq "windows") {
-      $files = @(if ($index.Licenses.ContainsKey($package)) { $index.Licenses[$package] })
+      $files = @(if ($index.Licenses.ContainsKey($package)) { $index.Licenses[$package] | ForEach-Object { Join-Path $owned[$package].Root $_.TrimStart("/") } })
     } else {
       $files = @(Join-Path (Join-Path $DocumentationRoot $plainName) "copyright")
     }
     $files = @($files | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     if ($files.Count -eq 0) {
-      foreach ($name in $owned[$package]) { $missing.Add($name) | Out-Null }
+      foreach ($name in $owned[$package].Libraries) { $missing.Add($name) | Out-Null }
       continue
     }
 
@@ -252,11 +316,17 @@ function Copy-GpRuntimeLibraryLicenses {
     }
 
     $detail = if ($details.ContainsKey($package)) { $details[$package] } elseif ($details.ContainsKey($plainName)) { $details[$plainName] } else { @{ Version = $null; License = $null; Homepage = $null } }
+    $provided = [string]::Join(", ", @($owned[$package].Libraries | Sort-Object -Unique))
+    $source = switch ($owned[$package].Origin) {
+      "installed" { "Installed package that provided $provided" }
+      "toolchain" { "GNUstep toolchain, which provided $provided and these licence texts" }
+      default { "Provides $provided. The licence texts are from the installed version $($detail.Version), which may differ from the bundled one" }
+    }
     $entries.Add([pscustomobject]@{
       Name = $plainName
-      Version = $detail.Version
+      Version = $(if ($owned[$package].Origin -eq "installed") { $detail.Version } else { $null })
       License = $detail.License
-      Source = "Installed package that provided " + [string]::Join(", ", @($owned[$package] | Sort-Object -Unique))
+      Source = $source
       Homepage = $detail.Homepage
       StageRelativePath = $relative
       InstalledPath = $target
@@ -264,14 +334,14 @@ function Copy-GpRuntimeLibraryLicenses {
   }
 
   foreach ($name in @($common.Keys | Sort-Object)) {
-    $source = Join-Path $CommonLicenseRoot $name
-    if (Test-Path -LiteralPath $source -PathType Leaf) {
+    $commonPath = Join-Path $CommonLicenseRoot $name
+    if (Test-Path -LiteralPath $commonPath -PathType Leaf) {
       $target = Ensure-GpDirectory -Path (Join-Path $PackageRoot "$runtimeRelative/common-licenses")
-      [System.IO.File]::WriteAllBytes((Join-Path $target $name), [System.IO.File]::ReadAllBytes($source))
+      [System.IO.File]::WriteAllBytes((Join-Path $target $name), [System.IO.File]::ReadAllBytes($commonPath))
     }
   }
 
-  return [pscustomobject]@{ Entries = @($entries.ToArray()); Missing = [string[]]@($missing | Sort-Object -Unique) }
+  return [pscustomobject]@{ Entries = @($entries.ToArray()); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared) }
 }
 
 function Get-GpMissingLicenseWarning {

@@ -29,6 +29,16 @@ Describe "Licence texts of runtime libraries" {
       New-GpLicenseTestFile -Path (Join-Path $clang "bin/$name") -Text "installed $name"
       New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/$name") -Text "installed $name"
     }
+    # The toolchain's copies are other versions than the installed ones.
+    $toolchain = Join-Path $script:root "toolchain"
+    New-GpLicenseTestFile -Path (Join-Path $clang "bin/libpng16-16.dll") -Text "installed libpng"
+    New-GpLicenseTestFile -Path (Join-Path $clang "share/licenses/libpng/LICENSE") -Text "installed libpng terms"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/bin/libpng16-16.dll") -Text "toolchain libpng"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/share/licenses/libpng/LICENSE") -Text "toolchain libpng terms"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libpng16-16.dll") -Text "toolchain libpng"
+    # Neither has these.
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/WinUITheme.dll") -Text "a theme"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libicudt78.dll") -Text "ICU"
     # The same name as an installed DLL, but another build of it.
     New-GpLicenseTestFile -Path (Join-Path $clang "bin/zlib1.dll") -Text "installed zlib1.dll"
     New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/zlib1.dll") -Text "the app's own build"
@@ -45,19 +55,22 @@ Describe "Licence texts of runtime libraries" {
           "clang-cairo /clang64/share/licenses/cairo/", "clang-cairo /clang64/share/licenses/cairo/COPYING", "clang-cairo /clang64/share/licenses/cairo/extra/COPYING",
           "clang-gmp /clang64/bin/libgmp-10.dll", "clang-gmp /clang64/share/doc/gmp/COPYING.LESSER", "clang-gmp /clang64/share/doc/gmp/manual.txt",
           "clang-silent /clang64/bin/libsilent-1.dll",
+          "clang-libpng /clang64/bin/libpng16-16.dll", "clang-libpng /clang64/share/licenses/libpng/LICENSE",
           "clang-zlib /clang64/bin/zlib1.dll", "clang-zlib /clang64/share/licenses/zlib/LICENSE",
           "clang-unused /clang64/bin/libunused.dll", "clang-unused /clang64/share/licenses/unused/COPYING"
         )
       }
       return @(
         "Name            : clang-cairo", "Version         : 1.18.4-4", "URL             : https://cairographics.org/", "Licenses        : spdx:LGPL-2.1-or-later OR MPL-1.1", "Depends On      : a  b",
-        "Name            : clang-gmp", "Version         : 6.3.0-2", "Licenses        : LGPL3  GPL"
+        "Name            : clang-gmp", "Version         : 6.3.0-2", "Licenses        : LGPL3  GPL",
+        "Name            : clang-libpng", "Version         : 1.6.59-2",
+        "Name            : clang-zlib", "Version         : 1.4-4"
       )
     }
 
-    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows"
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows" -ToolchainRoot $toolchain -DeclaredEntries @([pscustomobject]@{ Name = "WinUITheme theme"; StageRelativePath = "metadata/licenses/WinUITheme.txt" })
 
-    @($result.Entries).Name | Should -Be @("clang-cairo", "clang-gmp")
+    @($result.Entries).Name | Should -Be @("clang-cairo", "clang-gmp", "clang-libpng", "clang-zlib")
     $result.Entries[0].Version | Should -Be "1.18.4-4"
     $result.Entries[0].License | Should -Be "LGPL-2.1-or-later OR MPL-1.1"
     $result.Entries[0].Homepage | Should -Be "https://cairographics.org/"
@@ -67,8 +80,14 @@ Describe "Licence texts of runtime libraries" {
     Get-Content -Raw (Join-Path $licences "clang-cairo/COPYING") | Should -Be "cairo terms"
     Get-Content -Raw (Join-Path $licences "clang-cairo/extra/COPYING") | Should -Be "cairo extra terms"
     Get-Content -Raw (Join-Path $licences "clang-gmp/COPYING.LESSER") | Should -Be "gmp terms"
-    @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp")
-    $result.Missing | Should -Be @("libsilent-1.dll", "zlib1.dll")
+    # The toolchain's own text goes with its copy, and no version is claimed.
+    Get-Content -Raw (Join-Path $licences "clang-libpng/LICENSE") | Should -Be "toolchain libpng terms"
+    $result.Entries[2].Version | Should -BeNullOrEmpty
+    Get-Content -Raw (Join-Path $licences "clang-zlib/LICENSE") | Should -Be "zlib terms"
+    $result.Entries[3].Version | Should -BeNullOrEmpty
+    $result.Entries[3].Source | Should -Match "zlib1.dll.*installed version 1.4-4, which may differ"
+    @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp", "clang-libpng", "clang-zlib")
+    $result.Missing | Should -Be @("libicudt78.dll", "libsilent-1.dll")
   }
 
   It "takes them from the Debian package, with the common licences it refers to" -Skip:$IsWindows {
