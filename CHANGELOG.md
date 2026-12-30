@@ -4,6 +4,13 @@
 
 ### Added
 
+- Updates from your own web server: `updates.provider: "static-https-feed"`,
+  with `updates.static.assetBaseUrl` and an optional
+  `updates.static.releaseNotesUrlPattern`, needs no `updates.github`. The new
+  `scripts/publish-static-updates.ps1` checks a signed release and puts it into
+  the server's folder, feed last. GitHub stays the default, and its output is
+  unchanged. See
+  [docs/update-feed-contract.md](docs/update-feed-contract.md#self-hosted-updates).
 - Manifest: `themeInputs[].licenses` ships a theme's own licence files. Each
   entry names a `file` in the theme's source, with an optional `name` and
   `license`. Provisioning copies it to

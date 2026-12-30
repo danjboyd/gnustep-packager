@@ -372,9 +372,12 @@ Important fields:
 - `github.repo`
 - `github.tagPattern`
 - `github.releaseNotesUrlPattern`
+- `static.assetBaseUrl` and `static.releaseNotesUrlPattern`
 
-Current provider value:
-- `github-release-feed`
+Provider values:
+- `github-release-feed` (default)
+- `static-https-feed`: files on your own HTTPS server, see
+  [update-feed-contract.md](update-feed-contract.md#self-hosted-updates)
 
 When `updates.enabled` is `true`, each enabled backend must resolve a feed URL
 either from `updates.feedUrl` or from its backend-specific override.
