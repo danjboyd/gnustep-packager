@@ -287,8 +287,11 @@ workflow-only additive package inputs.
 
 The AppImage smoke launch starts the app, so a GUI app needs a display. It
 runs with `-RunSmoke`, and also whenever the manifest sets
-`validation.smoke.enabled`. On a machine with no `DISPLAY` or
-`WAYLAND_DISPLAY`, run it under `xvfb-run`. When the launch fails with no
+`validation.smoke.enabled`, which is on by default. With `-RunSmoke` the app
+opens on your display; on a machine with no `DISPLAY` or `WAYLAND_DISPLAY`, run
+it under `xvfb-run`. Without `-RunSmoke` it gets a private display and never
+opens on yours, so install `Xvfb` and `xauth`. If they're missing and you have a
+display, the launch is skipped with a warning. When the launch fails with no
 display, the error says so and names the setting that turned it on.
 
 ## GitHub Actions

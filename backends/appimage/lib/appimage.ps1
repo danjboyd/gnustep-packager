@@ -694,7 +694,7 @@ $script:GpAppImageSmokeFailurePatterns = @(
 # tool on PATH, a services cache in ~/GNUstep, a session bus) or write to
 # the user's own files. gnustep-base takes the home directory from the
 # passwd database, not HOME, unless GNUSTEP_HOME is set, so both are set.
-# Only the display variables are passed through, and WAYLAND_DISPLAY only
+# With -RunSmoke, only the display variables are passed through, and WAYLAND_DISPLAY only
 # when there is no DISPLAY: with an X display (often a private Xvfb), it
 # would let GTK reach the user's desktop session.
 # Stops a smoke launch that would run with the user's real GNUstep home, where
@@ -728,7 +728,10 @@ function Assert-GpAppImageSmokeHomeIsolated {
 function Get-GpAppImageSmokeBaseEnvironment {
   param(
     [Parameter(Mandatory = $true)]
-    [string]$ValidationRoot
+    [string]$ValidationRoot,
+    # The display variables to use, which can be none. $null: the caller's.
+    [AllowNull()]
+    [System.Collections.IDictionary]$DisplayEnvironment
   )
 
   $smokeRoot = Join-Path $ValidationRoot "smoke-env"
@@ -756,6 +759,12 @@ function Get-GpAppImageSmokeBaseEnvironment {
     TMPDIR = $tempPath
     LANG = "C.UTF-8"
     DBUS_SESSION_BUS_ADDRESS = "unix:path=" + (Join-Path $runtimePath "no-session-bus")
+  }
+  if ($null -ne $DisplayEnvironment) {
+    foreach ($name in @($DisplayEnvironment.Keys)) {
+      $environment[$name] = $DisplayEnvironment[$name]
+    }
+    return $environment
   }
   $displayNames = @("DISPLAY", "XAUTHORITY")
   if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("DISPLAY"))) {
@@ -789,7 +798,160 @@ function Get-GpAppImageSmokeDisplayHint {
   }
   $why = if ($RunSmokeRequested) { "-RunSmoke was given" } elseif ($ManifestEnabled) { "the manifest sets validation.smoke.enabled" } else { "smoke was requested" }
   $skip = if ($ManifestEnabled -and -not $RunSmokeRequested) { ", or set validation.smoke.enabled to false to skip the launch" } elseif ($RunSmokeRequested) { ", or leave out -RunSmoke to skip the launch" } else { "" }
-  return ("The smoke launch ran because {0}, but neither DISPLAY nor WAYLAND_DISPLAY is set, so a GUI app has no display to open. Run validation under a display, for example xvfb-run or scripts/run-gui-isolated.sh{1}." -f $why, $skip)
+  $remedy = if ($ManifestEnabled -and -not $RunSmokeRequested) { "Install Xvfb and xauth, so that it gets a private display" } else { "Run validation under a display, for example xvfb-run or scripts/run-gui-isolated.sh" }
+  return ("The smoke launch ran because {0}, but neither DISPLAY nor WAYLAND_DISPLAY is set, so a GUI app has no display to open. {1}{2}." -f $why, $remedy, $skip)
+}
+
+# Starts an X server of its own on a free display number, which only its
+# cookie opens. Returns $null, after logging why, when that isn't possible.
+function Start-GpAppImagePrivateDisplay {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Root,
+    [Parameter(Mandatory = $true)]
+    [string]$LogPath
+  )
+
+  foreach ($tool in @("Xvfb", "xauth")) {
+    if ($null -eq (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
+      Write-GpAppImageLogLine -LogPath $LogPath -Message ("No private display: {0} isn't installed." -f $tool)
+      return $null
+    }
+  }
+  if (Test-Path -LiteralPath $Root) {
+    Remove-Item -Recurse -Force -LiteralPath $Root
+  }
+  Ensure-GpDirectory -Path $Root | Out-Null
+  & chmod 700 $Root
+  $display = [pscustomobject]@{ Root = $Root; Process = $null; Environment = [ordered]@{} }
+  try {
+    $cookie = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+    $serverAuthority = Join-Path $Root "server.xauth"
+    $clientAuthority = Join-Path $Root "client.xauth"
+    $numberPath = Join-Path $Root "display-number"
+    # The server takes every cookie in its file, whatever display it is for,
+    # so this one can be written before the number is known.
+    & xauth -q -f $serverAuthority add ":0" . $cookie 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "xauth failed with exit code $LASTEXITCODE" }
+    $display.Process = Start-Process -FilePath "Xvfb" -PassThru `
+      -ArgumentList @("-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset", "-auth", ('"{0}"' -f $serverAuthority)) `
+      -RedirectStandardOutput $numberPath -RedirectStandardError (Join-Path $Root "xvfb.log")
+    $number = $null
+    $deadline = (Get-Date).AddSeconds(15)
+    while ($null -eq $number -and (Get-Date) -lt $deadline) {
+      # Xvfb writes the number and a newline once it accepts clients.
+      $text = if (Test-Path -LiteralPath $numberPath) { [string](Get-Content -Raw -LiteralPath $numberPath) } else { "" }
+      if ($text -match '^\s*(\d+)\r?\n') {
+        $number = $Matches[1]
+      } elseif ($display.Process.HasExited) {
+        throw "Xvfb exited with code $($display.Process.ExitCode)"
+      } else {
+        Start-Sleep -Milliseconds 100
+      }
+    }
+    if ($null -eq $number) { throw "Xvfb wasn't ready after 15 seconds" }
+    & xauth -q -f $clientAuthority add ":$number" . $cookie 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "xauth failed with exit code $LASTEXITCODE" }
+    $display.Environment["DISPLAY"] = ":$number"
+    $display.Environment["XAUTHORITY"] = $clientAuthority
+    Write-GpAppImageLogLine -LogPath $LogPath -Message ("Private display for the smoke launch: :{0}" -f $number)
+    return $display
+  } catch {
+    Write-GpAppImageLogLine -LogPath $LogPath -Message ("No private display: {0}" -f $_.Exception.Message)
+    Stop-GpAppImagePrivateDisplay -Display $display
+    return $null
+  }
+}
+
+function Stop-GpAppImagePrivateDisplay {
+  param(
+    [AllowNull()]
+    [psobject]$Display
+  )
+
+  if ($null -eq $Display) {
+    return
+  }
+  if ($null -ne $Display.Process -and -not $Display.Process.HasExited) {
+    # TERM, so that Xvfb removes its lock file and socket.
+    & kill -TERM $Display.Process.Id 2>$null
+    if (-not $Display.Process.WaitForExit(5000)) {
+      Stop-Process -Id $Display.Process.Id -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Remove-Item -Recurse -Force -LiteralPath $Display.Root -ErrorAction SilentlyContinue
+}
+
+# Runs the smoke launch for a validation. With -RunSmoke the user asked for it,
+# and it uses their display. Otherwise only the manifest (on by default) turned
+# it on, and it must never open a window on the user's screen: it gets a private
+# display. Without one, it runs with no display if the user has none either, as
+# on a build server, and is skipped, with a warning, if they have.
+function Invoke-GpAppImageValidationSmoke {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Context,
+    [Parameter(Mandatory = $true)]
+    [psobject]$Config,
+    [Parameter(Mandatory = $true)]
+    [psobject]$ValidationPlan,
+    [Parameter(Mandatory = $true)]
+    [string]$ValidationRoot,
+    [Parameter(Mandatory = $true)]
+    [string]$SmokeLog,
+    [Parameter(Mandatory = $true)]
+    [string]$LogPath,
+    [switch]$RunSmoke
+  )
+
+  $callerDisplay = [ordered]@{}
+  foreach ($name in @("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")) {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if (-not [string]::IsNullOrWhiteSpace($value)) {
+      $callerDisplay[$name] = $value
+    }
+  }
+
+  $privateDisplay = $null
+  $displayEnvironment = $null
+  try {
+    if (-not $RunSmoke) {
+      $privateDisplay = Start-GpAppImagePrivateDisplay -Root (Join-Path $ValidationRoot "smoke-display") -LogPath $LogPath
+      if ($null -ne $privateDisplay) {
+        $displayEnvironment = $privateDisplay.Environment
+      } elseif ($callerDisplay.Count -eq 0) {
+        $displayEnvironment = [ordered]@{}
+      } else {
+        $message = "The AppImage smoke launch was SKIPPED, so this validation doesn't show that the app starts. Only validation.smoke.enabled asked for it, and it won't use your screen. Install Xvfb and xauth to give it a private display, use -RunSmoke to launch on your own display, or set validation.smoke.enabled to false."
+        Set-Content -Path $SmokeLog -Value ("[{0}] {1}" -f (Get-Date).ToString("o"), $message)
+        Write-GpAppImageLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $message)
+        Write-Warning $message
+        return [pscustomobject]@{
+          Mode = $Config.Smoke.Mode
+          Outcome = "skipped-no-private-display"
+          MarkerPath = $null
+          DocumentPath = $null
+          SmokeLog = $SmokeLog
+        }
+      }
+    }
+
+    try {
+      return (Invoke-GpAppImageSmoke -Context $Context -Config $Config -ValidationPlan $ValidationPlan -ValidationRoot $ValidationRoot -SmokeLog $SmokeLog -DisplayEnvironment $displayEnvironment)
+    } catch {
+      $usedDisplay = if ($null -ne $displayEnvironment) { $displayEnvironment } else { $callerDisplay }
+      $hint = Get-GpAppImageSmokeDisplayHint -Environment $usedDisplay -RunSmokeRequested ([bool]$RunSmoke) -ManifestEnabled ([bool]$ValidationPlan.Enabled)
+      if ($hint) {
+        if (Test-Path $SmokeLog) {
+          Write-GpAppImageLogLine -LogPath $SmokeLog -Message $hint
+        }
+        throw ("{0} {1}" -f $_.Exception.Message, $hint)
+      }
+      throw
+    }
+  } finally {
+    Stop-GpAppImagePrivateDisplay -Display $privateDisplay
+  }
 }
 
 function Get-GpAppImageSmokeFailure {
@@ -3625,15 +3787,25 @@ function Invoke-GpAppImageSmoke {
     [Parameter(Mandatory = $true)]
     [string]$ValidationRoot,
     [Parameter(Mandatory = $true)]
-    [string]$SmokeLog
+    [string]$SmokeLog,
+    # The only display variables the app may get, which can be none. $null: the
+    # caller's display.
+    [AllowNull()]
+    [System.Collections.IDictionary]$DisplayEnvironment
   )
 
   $smokePlan = Get-GpAppImageSmokePlan -Context $Context -Config $Config -ValidationRoot $ValidationRoot
   # Leftovers from an earlier smoke launch here (same GNUstep home) would
   # still have its windows up; end them before starting over.
   $leftovers = @(Stop-GpAppImageSmokeProcess -Process $null -GnustepHome (Join-Path $ValidationRoot "smoke-env/home"))
-  $smokeEnvironment = Get-GpAppImageSmokeBaseEnvironment -ValidationRoot $ValidationRoot
+  $smokeEnvironment = Get-GpAppImageSmokeBaseEnvironment -ValidationRoot $ValidationRoot -DisplayEnvironment $DisplayEnvironment
+  $ignoredKeys = [System.Collections.Generic.List[string]]::new()
   foreach ($key in @($smokePlan.Environment.Keys)) {
+    # XDG_RUNTIME_DIR holds the Wayland socket that a client finds on its own.
+    if ($null -ne $DisplayEnvironment -and $key -in @("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_RUNTIME_DIR")) {
+      $ignoredKeys.Add($key) | Out-Null
+      continue
+    }
     $smokeEnvironment[$key] = $smokePlan.Environment[$key]
   }
   # A HOME from smoke.environment is GNUstep's home too.
@@ -3648,6 +3820,9 @@ function Invoke-GpAppImageSmoke {
   $successReason = $null
 
   Set-Content -Path $SmokeLog -Value ("[{0}] AppImage smoke validation" -f (Get-Date).ToString("o"))
+  if ($ignoredKeys.Count -gt 0) {
+    Write-GpAppImageLogLine -LogPath $SmokeLog -Message ("Ignored from smoke.environment, because -RunSmoke wasn't given: {0}" -f [string]::Join(", ", @($ignoredKeys | Sort-Object)))
+  }
   if ($leftovers.Count -gt 0) {
     Write-GpAppImageLogLine -LogPath $SmokeLog -Message ("Processes from an earlier smoke launch survived being stopped: {0}" -f [string]::Join(", ", @($leftovers)))
   }
@@ -3906,22 +4081,7 @@ function Invoke-GpAppImageValidation {
   }
   $smokeResult = $null
   if ($RunSmoke -or $validationPlan.Enabled) {
-    try {
-      $smokeResult = Invoke-GpAppImageSmoke -Context $Context -Config $config -ValidationPlan $validationPlan -ValidationRoot $validationRoot -SmokeLog $smokeLog
-    } catch {
-      $displayEnvironment = [ordered]@{}
-      foreach ($name in @("DISPLAY", "WAYLAND_DISPLAY")) {
-        $displayEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
-      }
-      $hint = Get-GpAppImageSmokeDisplayHint -Environment $displayEnvironment -RunSmokeRequested ([bool]$RunSmoke) -ManifestEnabled ([bool]$validationPlan.Enabled)
-      if ($hint) {
-        if (Test-Path $smokeLog) {
-          Write-GpAppImageLogLine -LogPath $smokeLog -Message $hint
-        }
-        throw ("{0} {1}" -f $_.Exception.Message, $hint)
-      }
-      throw
-    }
+    $smokeResult = Invoke-GpAppImageValidationSmoke -Context $Context -Config $config -ValidationPlan $validationPlan -ValidationRoot $validationRoot -SmokeLog $smokeLog -LogPath $LogPath -RunSmoke:$RunSmoke
   }
 
   Write-GpAppImageLogLine -LogPath $LogPath -Message ("Validated AppImage artifact: {0}" -f $config.ArtifactPlan.ArtifactPath)

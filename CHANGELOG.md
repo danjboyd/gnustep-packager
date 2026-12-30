@@ -57,6 +57,13 @@
 
 ### Changed
 
+- AppImage validation without `-RunSmoke` no longer opens the app on your
+  screen. `validation.smoke.enabled` is on by default, so any validation on a
+  desktop could do that. The launch now gets a private display, which needs
+  `Xvfb` and `xauth`. If they're missing and you have a display, it is skipped
+  with a warning, and `SmokeOutcome` is `skipped-no-private-display`. A CI job
+  that starts its own display and relies on the manifest setting needs both
+  tools too, or `-RunSmoke`, which works as before.
 - Internal: host-dependency planning and the MSYS2 and apt installers moved
   from `scripts/lib/core.ps1` to `scripts/lib/host-setup.ps1`, unchanged.
   `core.ps1` dot-sources the new file, so callers still load `core.ps1` alone.

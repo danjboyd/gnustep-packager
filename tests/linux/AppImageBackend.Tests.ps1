@@ -1146,6 +1146,45 @@ Describe "AppImage backend" {
       }
     }
 
+    It "keeps a smoke launch that only the manifest asked for off the caller's display" {
+      foreach ($tool in @("Xvfb", "xauth")) {
+        if ($null -eq (Get-Command $tool -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$tool isn't installed"; return }
+      }
+      $manifestPath = New-GpSiblingManifest {
+        param($manifest)
+        $manifest["backends"]["appimage"]["smoke"] = @{
+          mode = "marker-file"
+        }
+      }
+      $saved = @{}
+      foreach ($name in @("DISPLAY", "WAYLAND_DISPLAY")) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+      }
+
+      try {
+        # Displays that don't exist, standing in for the user's screen.
+        [Environment]::SetEnvironmentVariable("DISPLAY", ":987")
+        [Environment]::SetEnvironmentVariable("WAYLAND_DISPLAY", "wayland-987")
+        $context = Get-GpManifestContext -Path $manifestPath
+        $validationPath = Join-Path $script:packageConfig.OutputPaths.ValidationRoot "pester-appimage-validate-automatic.log"
+        $result = Invoke-GpAppImageValidation -Context $context -LogPath $validationPath
+        $markerText = Get-Content -Raw -Path $result.SmokeMarkerPath
+
+        Assert-GpEqual -Actual $result.SmokeOutcome -Expected "marker-file-created" -Message "The app should really have been launched."
+        Assert-GpMatch -Actual $markerText -Pattern "(?m)^display=:\d+$" -Message "The app should get a display."
+        Assert-GpTrue -Condition ($markerText -notmatch "987") -Message "The app should not get the caller's X11 or Wayland display."
+        Assert-GpMatch -Actual (Get-Content -Raw -Path $validationPath) -Pattern "Private display for the smoke launch" -Message "The log should say which display was used."
+        Assert-GpTrue -Condition (-not (Test-Path (Join-Path (Split-Path -Parent $validationPath) "smoke-display"))) -Message "The private display's files should be gone."
+      } finally {
+        foreach ($name in @($saved.Keys)) {
+          [Environment]::SetEnvironmentVariable($name, $saved[$name])
+        }
+        if (Test-Path $manifestPath) {
+          Remove-Item -Force $manifestPath
+        }
+      }
+    }
+
     It "supports open-file smoke validation with a staged document path" {
       $manifestPath = New-GpSiblingManifest {
         param($manifest)
