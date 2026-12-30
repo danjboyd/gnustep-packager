@@ -504,7 +504,7 @@ function New-GpMsiUpdateAssetEntry {
     platform = $updateSettings.Platform
     kind = "msi"
     name = $Config.ArtifactPlan.ArtifactName
-    url = Get-GpGitHubReleaseAssetUrl -UpdateSettings $updateSettings -AssetName $Config.ArtifactPlan.ArtifactName
+    url = Get-GpUpdateAssetUrl -UpdateSettings $updateSettings -AssetName $Config.ArtifactPlan.ArtifactName
     sha256 = Get-GpFileSha256 -Path $Artifacts.ArtifactPath
     sizeBytes = (Get-Item $Artifacts.ArtifactPath).Length
     installScope = $Config.InstallScope

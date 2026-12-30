@@ -527,6 +527,74 @@ Describe "AppImage backend" {
       }
     }
 
+    It "runs a host program through gp-host-run, in the app's current directory" {
+      $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-appimage-host-run-" + [guid]::NewGuid().ToString("N"))
+      try {
+        $binRoot = Join-Path $tempRoot "AppDir/gp-bin"
+        $hostBin = Join-Path $tempRoot "host bin"
+        $workDir = Join-Path $tempRoot "work dir"
+        New-Item -ItemType Directory -Force -Path $hostBin, $workDir | Out-Null
+        Write-GpAppImageHostToolWrappers -AppDirRoot (Join-Path $tempRoot "AppDir") -LogPath (Join-Path $tempRoot "wrappers.log")
+
+        # A dummy host program, and a bundled one of the same name that must not run.
+        $hostTool = Join-Path $hostBin "gp-dummy-tool"
+        Set-Content -Path $hostTool -Value @(
+          '#!/bin/sh'
+          'printf ''cwd=%s\n'' "$(pwd)"'
+          'printf ''ld=%s\n'' "${LD_LIBRARY_PATH-<unset>}"'
+          'printf ''conf=%s\n'' "${GNUSTEP_CONFIG_FILE-<unset>}"'
+          'printf ''path=%s\n'' "$PATH"'
+          'printf ''markers=%s\n'' "$(env | grep -c -e ''^GP_HOST_'' -e ''^APPDIR='')"'
+          'for arg do printf ''arg=<%s>\n'' "$arg"; done'
+          'exit 7'
+        )
+        $shadow = Join-Path $binRoot "gp-dummy-tool"
+        Set-Content -Path $shadow -Value @('#!/bin/sh', 'echo bundled')
+        Set-GpUnixExecutable -Path $hostTool
+        Set-GpUnixExecutable -Path $shadow
+
+        $hostPath = "${binRoot}:${hostBin}:/usr/bin:/bin"
+        $envArgs = @(
+          "-i", "PATH=/bundled:/usr/bin:/bin", "LD_LIBRARY_PATH=/bundled/lib", "GNUSTEP_CONFIG_FILE=/bundled/conf", "APPDIR=/bundled",
+          "GP_HOST_VARS=PATH LD_LIBRARY_PATH GNUSTEP_CONFIG_FILE", "GP_HOST_PATH=$hostPath", "GP_HOST_LD_LIBRARY_PATH=",
+          "GP_HOST_UNSET= GNUSTEP_CONFIG_FILE", "GP_HOST_PWD=/"
+        )
+        $runner = Join-Path $binRoot "gp-host-run"
+        $output = @(& env @envArgs sh -c 'cd "$1" && shift && exec "$@"' sh $workDir $runner gp-dummy-tool 'a b' '*' '$HOME' '' '--' 2>&1 | ForEach-Object { [string]$_ })
+        Assert-GpEqual -Actual $LASTEXITCODE -Expected 7 -Message ("The program's exit code should come back. Output: " + [string]::Join("`n", $output))
+        Assert-GpEqual -Actual $output -Expected @(
+          "cwd=$workDir", "ld=", "conf=<unset>", "path=$hostPath", "markers=0",
+          "arg=<a b>", "arg=<*>", 'arg=<$HOME>', "arg=<>", "arg=<-->"
+        ) -Message "The host program should get the host's environment, the current directory and literal arguments."
+
+        & env @envArgs $runner gp-no-such-tool 2>&1 | Out-Null
+        Assert-GpEqual -Actual $LASTEXITCODE -Expected 127 -Message "A missing program should exit 127."
+        & env @envArgs $runner 2>&1 | Out-Null
+        Assert-GpEqual -Actual $LASTEXITCODE -Expected 2 -Message "No program should exit 2."
+      } finally {
+        if (Test-Path $tempRoot) {
+          Remove-Item -Recurse -Force $tempRoot
+        }
+      }
+    }
+
+    It "embeds no GitHub update information for a self-hosted app" {
+      $context = Get-GpManifestContext -Path (Join-Path $script:repoRoot "examples/sample-linux/package.manifest.json")
+      $context.Manifest["updates"] = @{
+        enabled = $true; provider = "static-https-feed"; channel = "stable"
+        feedUrl = "https://updates.example.invalid/stable.json"
+        static = @{ assetBaseUrl = "https://updates.example.invalid/{version}/" }
+      }
+      $context.Manifest["backends"]["appimage"]["updates"] = @{ embedUpdateInformation = $true }
+      $config = Get-GpAppImageConfig -Context $context
+      Assert-GpTrue -Condition ([string]::IsNullOrEmpty($config.Updates.UpdateInformation)) -Message "A self-hosted app has no GitHub release to name."
+      Assert-GpTrue -Condition (-not $config.Updates.EmbedUpdateInformation) -Message "The metadata should say nothing was embedded."
+
+      $explicit = "zsync|https://updates.example.invalid/latest.zsync"
+      $context.Manifest["backends"]["appimage"]["updates"]["updateInformation"] = $explicit
+      Assert-GpEqual -Actual (Get-GpAppImageConfig -Context $context).Updates.UpdateInformation -Expected $explicit -Message "Explicit update information should still be embedded."
+    }
+
     It "passes the caller's environment to the app as GP_HOST_*" {
       # docs/launch-contract.md describes this as a stable interface: set
       # (even empty) becomes GP_HOST_<name>, unset goes into GP_HOST_UNSET, a
@@ -1072,6 +1140,45 @@ Describe "AppImage backend" {
           Assert-GpMatch -Actual $markerText -Pattern "(?m)^wayland=$" -Message "With an X display, the smoke launch should not get the caller's WAYLAND_DISPLAY."
         }
       } finally {
+        if (Test-Path $manifestPath) {
+          Remove-Item -Force $manifestPath
+        }
+      }
+    }
+
+    It "keeps a smoke launch that only the manifest asked for off the caller's display" {
+      foreach ($tool in @("Xvfb", "xauth")) {
+        if ($null -eq (Get-Command $tool -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$tool isn't installed"; return }
+      }
+      $manifestPath = New-GpSiblingManifest {
+        param($manifest)
+        $manifest["backends"]["appimage"]["smoke"] = @{
+          mode = "marker-file"
+        }
+      }
+      $saved = @{}
+      foreach ($name in @("DISPLAY", "WAYLAND_DISPLAY")) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+      }
+
+      try {
+        # Displays that don't exist, standing in for the user's screen.
+        [Environment]::SetEnvironmentVariable("DISPLAY", ":987")
+        [Environment]::SetEnvironmentVariable("WAYLAND_DISPLAY", "wayland-987")
+        $context = Get-GpManifestContext -Path $manifestPath
+        $validationPath = Join-Path $script:packageConfig.OutputPaths.ValidationRoot "pester-appimage-validate-automatic.log"
+        $result = Invoke-GpAppImageValidation -Context $context -LogPath $validationPath
+        $markerText = Get-Content -Raw -Path $result.SmokeMarkerPath
+
+        Assert-GpEqual -Actual $result.SmokeOutcome -Expected "marker-file-created" -Message "The app should really have been launched."
+        Assert-GpMatch -Actual $markerText -Pattern "(?m)^display=:\d+$" -Message "The app should get a display."
+        Assert-GpTrue -Condition ($markerText -notmatch "987") -Message "The app should not get the caller's X11 or Wayland display."
+        Assert-GpMatch -Actual (Get-Content -Raw -Path $validationPath) -Pattern "Private display for the smoke launch" -Message "The log should say which display was used."
+        Assert-GpTrue -Condition (-not (Test-Path (Join-Path (Split-Path -Parent $validationPath) "smoke-display"))) -Message "The private display's files should be gone."
+      } finally {
+        foreach ($name in @($saved.Keys)) {
+          [Environment]::SetEnvironmentVariable($name, $saved[$name])
+        }
         if (Test-Path $manifestPath) {
           Remove-Item -Force $manifestPath
         }

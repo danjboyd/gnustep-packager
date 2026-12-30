@@ -4,6 +4,13 @@
 
 ### Added
 
+- Updates from your own web server: `updates.provider: "static-https-feed"`,
+  with `updates.static.assetBaseUrl` and an optional
+  `updates.static.releaseNotesUrlPattern`, needs no `updates.github`. The new
+  `scripts/publish-static-updates.ps1` checks a signed release and puts it into
+  the server's folder, feed last. GitHub stays the default, and its output is
+  unchanged. See
+  [docs/update-feed-contract.md](docs/update-feed-contract.md#self-hosted-updates).
 - Manifest: `themeInputs[].licenses` ships a theme's own licence files. Each
   entry names a `file` in the theme's source, with an optional `name` and
   `license`. Provisioning copies it to
@@ -36,19 +43,41 @@
   `metadata.json`: `kind`, `configuredPath`, `foundPath`, `verified`,
   `checkedBy`, and the artifact's `sha256`. A miss is a warning, not a
   failure. Off a hosted runner the check is skipped.
+- `manifest-check` reports shell syntax errors in the build, stage and
+  bootstrap commands, without running them, and names the entry at fault. It
+  also reports a `launch.pathPrepend` folder that's missing from an already
+  staged app. Before, both passed the check and failed later in the pipeline.
+  [docs/shared-cli.md](docs/shared-cli.md) says which shells it checks.
+- AppImage: `gp-bin/gp-host-run PROGRAM [ARGUMENT...]` starts a host program,
+  such as `ssh`, `git` or a shell, with the environment the AppImage was
+  started with, not the bundled libraries and GNUstep. It stays in the current
+  directory and replaces itself with the program.
+  [docs/launch-contract.md](docs/launch-contract.md#restoring-the-callers-environment)
+  has the details.
 
 ### Changed
 
+- AppImage validation without `-RunSmoke` no longer opens the app on your
+  screen. `validation.smoke.enabled` is on by default, so any validation on a
+  desktop could do that. The launch now gets a private display, which needs
+  `Xvfb` and `xauth`. If they're missing and you have a display, it is skipped
+  with a warning, and `SmokeOutcome` is `skipped-no-private-display`. A CI job
+  that starts its own display and relies on the manifest setting needs both
+  tools too, or `-RunSmoke`, which works as before.
 - Internal: host-dependency planning and the MSYS2 and apt installers moved
   from `scripts/lib/core.ps1` to `scripts/lib/host-setup.ps1`, unchanged.
   `core.ps1` dot-sources the new file, so callers still load `core.ps1` alone.
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
+## v0.1.24
+
+### Upgrading
+Change `@v0.1.23` to `@v0.1.24` in your `uses:` lines. Nothing else has to
+change unless your own PowerShell script calls `scripts/gnustep-packager.ps1`
+directly (see below).
+
 ### Fixed
-- Updater: opening another window of an app that runs a process for each
-  window no longer deletes an update the first window has ready to install, or
-  has just quit to install.
 - `scripts/run-packaging-pipeline.ps1` now fails when the manifest is invalid.
   Before, it printed the problems, ran no step and still exited 0 under
   `pwsh -File`, so an old package in the output folder could pass for a new
@@ -57,6 +86,17 @@
   (`& gnustep-packager.ps1 ...`), an invalid manifest now throws an error that
   stops your script, instead of setting `$LASTEXITCODE` to 1. Catch the error
   if you want to go on. Run with `pwsh -File`, it still exits 1.
+
+## v0.1.23
+
+### Upgrading
+Change `@v0.1.22` to `@v0.1.23` in your `uses:` lines, then rebuild and
+release your app if it uses the packager's updater.
+
+### Fixed
+- Updater: opening another window of an app that runs a process for each
+  window no longer deletes an update the first window has ready to install, or
+  has just quit to install. Versions since v0.1.10 have this fault.
 
 ## v0.1.22
 

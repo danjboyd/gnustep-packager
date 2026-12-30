@@ -37,6 +37,7 @@ if [ -n "$marker_path" ]; then
     printf 'path=%s\n' "${PATH:-}"
     printf 'home=%s\n' "${HOME:-}"
     printf 'gnustep_home=%s\n' "${GNUSTEP_HOME:-}"
+    printf 'display=%s\n' "${DISPLAY:-}"
     printf 'wayland=%s\n' "${WAYLAND_DISPLAY:-}"
     printf 'dbus=%s\n' "${DBUS_SESSION_BUS_ADDRESS:-}"
   } >"$marker_path"

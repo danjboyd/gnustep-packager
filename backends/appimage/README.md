@@ -69,8 +69,8 @@ Backend validation checks:
 - desktop entry rendering
 - optional `desktop-file-validate` output when available
 - smoke launch through the packaged AppImage, in a clean environment
-  (`env -i`, minimal `PATH`, fresh `HOME` and XDG directories, only the
-  display passed through). It fails on output that shows a missing runtime
+  (`env -i`, minimal `PATH`, fresh `HOME` and XDG directories, and
+  your display only with `-RunSmoke`, otherwise a private one). It fails on output that shows a missing runtime
   component or an exception, and on a GNUstep alert panel (such as the
   uncaught-exception "Critical Error" panel) still on screen after startup.
   See `docs/manifest.md`.
@@ -128,8 +128,9 @@ to the caller's directory and runs the host's `xdg-open`. The browser or viewer
 it starts then loads the host's libraries, not the bundled ones.
 
 Other programs an app starts, such as a terminal's shell, still inherit the
-app's environment. An app can restore the `GP_HOST_*` values itself before
-starting them. `docs/appimage-runpath-design.md` describes a fuller fix.
+app's environment, unless the app starts them with `gp-host-run PROGRAM
+[ARGUMENT...]`, also in `gp-bin`, or restores the `GP_HOST_*` values itself.
+`docs/launch-contract.md` describes both. `docs/appimage-runpath-design.md` describes a fuller fix.
 
 ## Command-Line Arguments
 `AppRun` runs the app in `launch.workingDirectory`, inside the mounted AppImage,

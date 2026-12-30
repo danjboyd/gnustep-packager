@@ -23,6 +23,17 @@ $issues = @()
 $issues += @(Test-GpManifestSchema -Path $context.ManifestPath)
 $issues += @(Test-GpManifest -Manifest $manifestData)
 
+# Only for manifest-check: the other commands may run on a machine without the
+# manifest's shell, or before the app is staged again.
+$syntaxCheck = $null
+$searchPathCheck = $null
+if ($Command -eq "manifest-check" -and $issues.Count -eq 0) {
+  $syntaxCheck = Test-GpPipelineCommandSyntax -Manifest $manifestData
+  $searchPathCheck = Test-GpStagedSearchPaths -Context $context
+  $issues += @($syntaxCheck.Issues)
+  $issues += @($searchPathCheck.Issues)
+}
+
 if ($issues.Count -gt 0) {
   Write-Host "Manifest validation failed: $($context.ManifestPath)"
   foreach ($issue in $issues) {
@@ -47,6 +58,16 @@ switch ($Command) {
     }
     Write-Host "Compliance notices: $($summary.ComplianceNoticeCount)"
     Write-Host "Enabled backends: $enabledBackendText"
+    if ($null -ne $syntaxCheck.Skipped) {
+      Write-Host "Build and stage command syntax: not checked ($($syntaxCheck.Skipped))"
+    } else {
+      Write-Host "Build and stage command syntax: ok (nothing was run)"
+    }
+    if ($searchPathCheck.Checked) {
+      Write-Host "Search paths: found in $($searchPathCheck.StageRoot)"
+    } else {
+      Write-Host "Search paths: not checked (nothing staged yet)"
+    }
     break
   }
 

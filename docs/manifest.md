@@ -153,6 +153,10 @@ packaged app. Current shape:
   or the executable's name when the plist has no identifier. It falls back to
   `package.id` only when the staged app or its plist can't be read. The
   AppImage package log names the domain and why it was chosen.
+  Set `domain` when `launch.entryRelativePath` is a script that starts the app:
+  the packager looks at the script, so it can name the domain after the script
+  and the app never sees the defaults, including `defaultTheme`. Use the app's
+  own `CFBundleIdentifier`, or its executable's name if it has none.
 - `values`
   Required object of scalar defaults to seed only when the key is absent.
   Supported value types are string, boolean, integer, and number.
@@ -297,7 +301,9 @@ shape.
 Declares shared smoke validation behavior that is backend-neutral.
 
 Important fields:
-- `smoke.enabled`
+- `smoke.enabled`: launch the packaged app during validation, even without
+  `-RunSmoke`. It is `true` by default. For how an AppImage launch keeps off
+  your screen, see [`backends.appimage`](#backendsappimage)
 - `smoke.kind`
 - `smoke.requiredPaths`
 - `smoke.timeoutSeconds`
@@ -372,9 +378,12 @@ Important fields:
 - `github.repo`
 - `github.tagPattern`
 - `github.releaseNotesUrlPattern`
+- `static.assetBaseUrl` and `static.releaseNotesUrlPattern`
 
-Current provider value:
-- `github-release-feed`
+Provider values:
+- `github-release-feed` (default)
+- `static-https-feed`: files on your own HTTPS server, see
+  [update-feed-contract.md](update-feed-contract.md#self-hosted-updates)
 
 When `updates.enabled` is `true`, each enabled backend must resolve a feed URL
 either from `updates.feedUrl` or from its backend-specific override.
@@ -521,8 +530,20 @@ Supported AppImage smoke modes:
 
 Every AppImage smoke launch starts from a clean environment (`env -i`):
 `PATH=/usr/bin:/bin`, a fresh `HOME`, XDG and temporary directories under
-the validation output, no session bus, and only `DISPLAY`, `XAUTHORITY` and
-`WAYLAND_DISPLAY` passed through. `smoke.environment` is added on top. So
+the validation output, and no session bus. `smoke.environment` is added on
+top. The display depends on what asked for the launch:
+
+- `-RunSmoke`: the app opens on your display (`DISPLAY` and `XAUTHORITY`, or
+  `WAYLAND_DISPLAY` when there is no `DISPLAY`). To keep it off your screen, run
+  the command under `xvfb-run` or `scripts/run-gui-isolated.sh`.
+- Only `validation.smoke.enabled`: the app never opens on your display. It gets
+  a private one, which needs `Xvfb` and `xauth` (Debian packages `xvfb` and
+  `xauth`). Without them, the launch is skipped if you have a display: a warning
+  says so, and the result's `SmokeOutcome` is `skipped-no-private-display`. If
+  you have none, as on a build server, the app is launched with no display.
+  Display variables and `XDG_RUNTIME_DIR` in `smoke.environment` are ignored.
+
+So
 the app can't use a GNUstep tool, services cache or defaults from the build
 machine. The smoke launch fails when the app's output shows a missing runtime
 component or an exception (for example `Unable to find the make_services

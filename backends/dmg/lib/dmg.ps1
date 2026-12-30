@@ -765,7 +765,7 @@ function Get-GpDmgAppcastConfig {
   $downloadUrl = if (-not [string]::IsNullOrWhiteSpace($downloadPattern)) {
     Resolve-GpPatternTokens -Pattern $downloadPattern -Tokens $urlTokens
   } else {
-    Get-GpGitHubReleaseAssetUrl -UpdateSettings $updateSettings -AssetName $ArtifactName
+    Get-GpUpdateAssetUrl -UpdateSettings $updateSettings -AssetName $ArtifactName
   }
   $notesPattern = [string](Get-GpDmgValue -Parent $section -Key "releaseNotesUrlPattern" -Default "")
   $releaseNotesUrl = if (-not [string]::IsNullOrWhiteSpace($notesPattern)) {
@@ -774,7 +774,7 @@ function Get-GpDmgAppcastConfig {
     $updateSettings.GitHub.ReleaseNotesUrl
   }
   if ($enabled -and [string]::IsNullOrWhiteSpace($downloadUrl)) {
-    throw "backends.dmg.updates.appcast needs a download URL: set updates.github.owner and updates.github.repo, or backends.dmg.updates.appcast.downloadUrlPattern."
+    throw "backends.dmg.updates.appcast needs a download URL: set updates.github.owner and updates.github.repo, updates.static.assetBaseUrl with the static-https-feed provider, or backends.dmg.updates.appcast.downloadUrlPattern."
   }
 
   $signUpdatePath = [string](Get-GpDmgValue -Parent $section -Key "signUpdatePath" -Default "sign_update")

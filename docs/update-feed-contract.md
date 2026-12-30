@@ -16,7 +16,8 @@ release titles.
 - `updates.enabled`
   Enables update metadata generation and runtime config emission.
 - `updates.provider`
-  Current value: `github-release-feed`
+  `github-release-feed` (default), or `static-https-feed` for files on your own
+  web server; see [Self-Hosted Updates](#self-hosted-updates)
 - `updates.channel`
   Logical channel such as `stable` or `beta`
 - `updates.feedUrl`
@@ -36,6 +37,46 @@ release titles.
 - `updates.github.tagPattern`
   Pattern for the release tag, for example `v{version}`
 - `updates.github.releaseNotesUrlPattern`
+- `updates.static.assetBaseUrl`
+- `updates.static.releaseNotesUrlPattern`
+
+### Self-Hosted Updates
+
+With `"provider": "static-https-feed"`, an app gets its updates from any static
+HTTPS server, such as one inside a company network. No `updates.github` is
+needed, and the package and its feed name no GitHub address.
+
+```json
+"updates": {
+  "enabled": true,
+  "provider": "static-https-feed",
+  "channel": "stable",
+  "feedUrl": "https://updates.example.invalid/my-app/linux/stable.json",
+  "publicEDKey": "<your public key>",
+  "static": {
+    "assetBaseUrl": "https://updates.example.invalid/my-app/files/{version}/",
+    "releaseNotesUrlPattern": "https://updates.example.invalid/my-app/notes/{version}.html"
+  }
+}
+```
+
+- `assetBaseUrl` (required): the folder one release's files are served from.
+  The file name is added to it. It must contain `{version}` or `{tag}`, so that
+  a release never replaces an older one's files.
+- `releaseNotesUrlPattern` (optional): without it, updates have no release notes
+  link.
+- Tokens in both: `{name}`, `{version}`, `{packageId}`, `{backend}`,
+  `{channel}`, `{tag}`. Their values are URL-escaped.
+- All these URLs must be `https`, with no user name or password. Only
+  `releaseNotesUrlPattern` may have a query.
+- An AppImage embeds no update information, whatever `embedUpdateInformation`
+  says, because the generated kind names a GitHub release. An explicit
+  `updateInformation` is still embedded.
+- Signing is the same as for GitHub. The signatures don't cover URLs.
+
+The updater sends no login or client certificate, so the server must limit
+access another way, such as a VPN. To install a feed and its files on the
+server, see [updater-release-publishing.md](updater-release-publishing.md#self-hosted-updates).
 
 ### Backend overrides
 

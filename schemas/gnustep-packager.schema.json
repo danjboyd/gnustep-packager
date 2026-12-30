@@ -749,7 +749,8 @@
         "provider": {
           "type": "string",
           "enum": [
-            "github-release-feed"
+            "github-release-feed",
+            "static-https-feed"
           ]
         },
         "channel": {
@@ -770,6 +771,21 @@
         "publicEDKey": {
           "type": ["string", "null"],
           "description": "Base64 Ed25519 public key (32 bytes). Required when updates are enabled. The updater refuses any payload without a valid edSignature in the feed."
+        },
+        "static": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where a static-https-feed app's files are served. Used only with that provider.",
+          "properties": {
+            "assetBaseUrl": {
+              "type": "string",
+              "description": "https URL of the folder holding one release's files. Must contain {version} or {tag}. Tokens {name}, {version}, {packageId}, {backend}, {channel}, {tag}."
+            },
+            "releaseNotesUrlPattern": {
+              "type": "string",
+              "description": "https URL of the release notes. Same tokens. Empty means no release notes link."
+            }
+          }
         },
         "github": {
           "type": "object",

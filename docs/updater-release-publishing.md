@@ -95,6 +95,37 @@ The release job should download the `-packages` artifacts, then stage:
 - `site/updates/linux/stable.json`
 - release assets such as `.msi`, `.AppImage`, and `.zsync`
 
+## Self-Hosted Updates
+For an app that uses the `static-https-feed` provider
+([settings](update-feed-contract.md#self-hosted-updates)), sign the feed, then
+run this on the machine that holds the web server's folder:
+
+```sh
+pwsh scripts/publish-static-updates.ps1 -Feed dist/MyApp-1.2.3-x86_64.update-feed.json \
+  -PublicEDKey "$PUBLIC_KEY" -SiteRoot /srv/updates -SiteUrl https://updates.example.invalid/
+```
+
+- It checks every file's size and SHA-256 and both signatures, and needs
+  OpenSSL 3 for that. If any check fails, it writes nothing.
+- It never replaces a published file with different bytes. A rebuilt release
+  needs a new version.
+- The feed goes in last, in one step, so a client sees the old feed or the new
+  one. The old one stays beside it as `<feed>.previous`.
+- `-CheckOnly` makes the checks and writes nothing.
+- It doesn't upload, sign or contact a server.
+
+Have the server send `Cache-Control: no-cache` for the feeds. The files under
+a versioned folder never change, so they can be cached for as long as you like.
+
+**Taking back a bad release:** publish the previous feed again with
+`-AllowOlderFeed`. That only stops new installs of the bad version: the updater
+never installs an older version, so people who already have it need the fix as
+a new, higher version.
+
+**Certificates:** use one from a public authority. The AppImage updater may
+trust only the authorities in the app's bundled certificate file, not a private
+one installed on the computer.
+
 ## Release Checklist
 - The manifest `package.version` or release override matches the Git tag.
 - MSI artifacts are signed before release publication.

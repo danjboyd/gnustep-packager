@@ -149,6 +149,31 @@ To start a host program with the caller's environment, do what
 Skip any name that isn't a shell identifier (`[A-Za-z0-9_]`). Step 4 keeps an
 AppImage started by that program from treating it as a relaunch.
 
+Or start it with the bundled `gp-host-run`, which does steps 1, 2 and 4 and
+then replaces itself with the program (`exec`), so the process ID, terminal,
+signals and exit code are the program's own:
+
+```sh
+gp-host-run ssh example.invalid
+gp-host-run git -C "$project" status
+```
+
+- `AppRun` puts it on `PATH`; its full path is `$APPDIR/gp-bin/gp-host-run`.
+- It stays in the current directory. `xdg-open` goes back to `GP_HOST_PWD`.
+- A name without a slash is looked up on the caller's `PATH`, never in
+  `gp-bin`. Empty `PATH` entries are skipped. A path with a slash runs as given.
+- Arguments are passed on unchanged. No shell reads them.
+- It exits 127 if the program isn't found, and 2 if no program is named.
+- Only what `AppRun` saved is restored. A variable the app itself sets or
+  changes afterwards, and that `AppRun` doesn't save, is passed on.
+
+A terminal library may let an app add variables to a child's environment but
+not remove them, so `LD_LIBRARY_PATH` would stay set. Start the command through
+`gp-host-run`, which unsets them, or through `/usr/bin/env -u NAME`.
+
+An AppImage from an older gnustep-packager has no `gp-host-run`, so an app
+that must also work there needs its own restore code.
+
 In C or Objective-C, read the same variables with `getenv`, and build the
 child's environment (for `NSTask`, its `environment` dictionary) the same way.
 
@@ -165,7 +190,7 @@ them in a wrapper of its own that runs before `AppRun`.
 - `Write-GpAppImageAppRun` in `backends/appimage/lib/appimage.ps1`: the saving
   block at the top of `AppRun`, and the `prepend` policy.
 - `Write-GpAppImageHostToolWrappers` in the same file: `gp-bin/xdg-open`, the
-  reference restorer.
+  reference restorer, and `gp-bin/gp-host-run`.
 - `tests/linux/AppImageBackend.Tests.ps1`: "starts xdg-open children with the
   host's environment and directory" covers the restorer, and "passes the
   caller's environment to the app as GP_HOST_*" covers what the app receives.
