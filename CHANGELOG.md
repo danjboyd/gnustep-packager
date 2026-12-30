@@ -41,6 +41,12 @@
   also reports a `launch.pathPrepend` folder that's missing from an already
   staged app. Before, both passed the check and failed later in the pipeline.
   [docs/shared-cli.md](docs/shared-cli.md) says which shells it checks.
+- AppImage: `gp-bin/gp-host-run PROGRAM [ARGUMENT...]` starts a host program,
+  such as `ssh`, `git` or a shell, with the environment the AppImage was
+  started with, not the bundled libraries and GNUstep. It stays in the current
+  directory and replaces itself with the program.
+  [docs/launch-contract.md](docs/launch-contract.md#restoring-the-callers-environment)
+  has the details.
 
 ### Changed
 
