@@ -153,6 +153,10 @@ packaged app. Current shape:
   or the executable's name when the plist has no identifier. It falls back to
   `package.id` only when the staged app or its plist can't be read. The
   AppImage package log names the domain and why it was chosen.
+  Set `domain` when `launch.entryRelativePath` is a script that starts the app:
+  the packager looks at the script, so it can name the domain after the script
+  and the app never sees the defaults, including `defaultTheme`. Use the app's
+  own `CFBundleIdentifier`, or its executable's name if it has none.
 - `values`
   Required object of scalar defaults to seed only when the key is absent.
   Supported value types are string, boolean, integer, and number.
