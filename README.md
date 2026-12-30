@@ -225,6 +225,9 @@ Fixtures for the other backends live in `examples/sample-gui` (Windows MSI) and
 - `.github/workflows/`: the reusable `package-gnustep-app.yml` and repo CI
 
 ## Documentation
+
+Read [DESIGN.md](DESIGN.md) before you plan a change.
+
 Getting started:
 - [docs/consumer-setup.md](docs/consumer-setup.md)
 - [docs/manifest.md](docs/manifest.md)
