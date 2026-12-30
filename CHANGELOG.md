@@ -36,6 +36,11 @@
   `metadata.json`: `kind`, `configuredPath`, `foundPath`, `verified`,
   `checkedBy`, and the artifact's `sha256`. A miss is a warning, not a
   failure. Off a hosted runner the check is skipped.
+- `manifest-check` reports shell syntax errors in the build, stage and
+  bootstrap commands, without running them, and names the entry at fault. It
+  also reports a `launch.pathPrepend` folder that's missing from an already
+  staged app. Before, both passed the check and failed later in the pipeline.
+  [docs/shared-cli.md](docs/shared-cli.md) says which shells it checks.
 
 ### Changed
 

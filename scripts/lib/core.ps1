@@ -6142,6 +6142,181 @@ function Invoke-GpPipelineCommand {
   }
 }
 
+# Returns the first syntax error in a script, or $null. The script is parsed
+# and never run: -n makes the shell read commands without executing them, and
+# the PowerShell parser only builds a syntax tree.
+function Get-GpShellSyntaxError {
+  param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet("bash", "sh", "pwsh", "powershell")]
+    [string]$ShellKind,
+    [Parameter(Mandatory = $true)]
+    [string]$Script
+  )
+
+  if ($ShellKind -in @("pwsh", "powershell")) {
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseInput($Script, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    # These two depend on the modules and types on this machine, not on syntax.
+    $syntaxErrors = @($parseErrors | Where-Object { $_.ErrorId -notin @("ModuleNotFoundDuringParse", "TypeNotFound") })
+    if ($syntaxErrors.Count -gt 0) {
+      return [string]$syntaxErrors[0].Message
+    }
+    return $null
+  }
+
+  # "shopt -s extglob" isn't executed under -n, so bash rejects a pattern it
+  # would enable. Only a script that fails both ways has a syntax error.
+  $optionSets = [System.Collections.Generic.List[string[]]]::new()
+  if ($ShellKind -eq "bash") {
+    $optionSets.Add([string[]]@("--noprofile", "--norc", "-n", "-c")) | Out-Null
+    $optionSets.Add([string[]]@("--noprofile", "--norc", "-O", "extglob", "-n", "-c")) | Out-Null
+  } else {
+    $optionSets.Add([string[]]@("-n", "-c")) | Out-Null
+  }
+
+  $firstError = $null
+  foreach ($options in $optionSets) {
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = Resolve-GpDefaultPosixShellProgram -Name $ShellKind
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in @($options) + @($Script)) {
+      $startInfo.ArgumentList.Add([string]$argument) | Out-Null
+    }
+    # Startup files a shell may read before the script.
+    foreach ($name in @("BASH_ENV", "ENV")) {
+      $startInfo.Environment.Remove($name) | Out-Null
+    }
+
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $errorText = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -eq 0) {
+      return $null
+    }
+    if ($null -eq $firstError) {
+      $firstError = [string]::Join(" ", @($errorText -split "\r?\n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }))
+      if ([string]::IsNullOrWhiteSpace($firstError)) {
+        $firstError = "the shell rejected it without a message"
+      }
+    }
+  }
+
+  return $firstError
+}
+
+# Checks the syntax of the build and stage commands, each joined with the
+# bootstrap commands exactly as the pipeline runs it. Skipped says why nothing
+# was checked.
+function Test-GpPipelineCommandSyntax {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$Manifest
+  )
+
+  $issues = [System.Collections.Generic.List[string]]::new()
+  $shellConfig = $Manifest["pipeline"]["shell"]
+  $kind = [string]$shellConfig["kind"]
+
+  # Another version or build of a shell can accept different syntax, so only
+  # check with the shell that would run the commands.
+  $skipped = $null
+  if ($kind -notin @("bash", "sh", "pwsh", "powershell")) {
+    $skipped = "pipeline.shell.kind '$kind' isn't supported by this check"
+  } elseif ($kind -in @("bash", "sh")) {
+    if ($shellConfig.Contains("program")) {
+      $skipped = "pipeline.shell.program names its own shell, which this check doesn't run"
+    } elseif ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+      $skipped = "$kind commands are checked on Linux and macOS only"
+    } elseif ($null -eq (Get-Command (Resolve-GpDefaultPosixShellProgram -Name $kind) -CommandType Application -ErrorAction SilentlyContinue)) {
+      $skipped = "$kind isn't installed here"
+    }
+  } elseif ($kind -eq "pwsh" -and $PSVersionTable.PSVersion.Major -lt 7) {
+    $skipped = "pwsh commands need PowerShell 7 to check"
+  }
+
+  if ($null -eq $skipped) {
+    $bootstrapCommands = @()
+    if ($shellConfig.Contains("bootstrapCommands")) {
+      $bootstrapCommands = @($shellConfig["bootstrapCommands"])
+    }
+
+    foreach ($stepName in @("build", "stage")) {
+      $command = [string]$Manifest["pipeline"][$stepName]["command"]
+      $invocation = Get-GpShellInvocation -ShellConfig $shellConfig -Command $command
+      $syntaxError = Get-GpShellSyntaxError -ShellKind $kind -Script ([string]@($invocation.ArgumentList)[-1])
+      if ($null -eq $syntaxError) {
+        continue
+      }
+
+      # Name the first entry that also fails alone. A construct can span
+      # entries, so an entry failing alone is not an error by itself.
+      $label = "pipeline.$stepName.command with pipeline.shell.bootstrapCommands"
+      $pieces = [System.Collections.Generic.List[psobject]]::new()
+      for ($index = 0; $index -lt $bootstrapCommands.Count; $index++) {
+        $pieces.Add([pscustomobject]@{ Label = "pipeline.shell.bootstrapCommands[$index]"; Text = [string]$bootstrapCommands[$index] }) | Out-Null
+      }
+      $pieces.Add([pscustomobject]@{ Label = "pipeline.$stepName.command"; Text = $command }) | Out-Null
+      foreach ($piece in $pieces) {
+        if ([string]::IsNullOrWhiteSpace($piece.Text)) {
+          continue
+        }
+        $pieceError = Get-GpShellSyntaxError -ShellKind $kind -Script $piece.Text
+        if ($null -ne $pieceError) {
+          $label = $piece.Label
+          $syntaxError = $pieceError
+          break
+        }
+      }
+
+      $message = "$label has a $kind syntax error: $syntaxError"
+      if (-not $issues.Contains($message)) {
+        $issues.Add($message) | Out-Null
+      }
+    }
+  }
+
+  return [pscustomobject]@{
+    Issues  = [string[]]@($issues.ToArray())
+    Skipped = $skipped
+  }
+}
+
+# Checks launch.pathPrepend against a staged folder, if there is one. Before
+# the first stage there's nothing to compare with, so nothing is reported.
+function Test-GpStagedSearchPaths {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Context
+  )
+
+  $issues = [System.Collections.Generic.List[string]]::new()
+  $stageRoot = Resolve-GpManifestPath -Context $Context -RelativePath ([string]$Context.Manifest["payload"]["stageRoot"])
+  $staged = (Test-Path -LiteralPath $stageRoot -PathType Container) -and
+    (@(Get-ChildItem -LiteralPath $stageRoot -Force | Select-Object -First 1).Count -gt 0)
+
+  if ($staged) {
+    foreach ($item in @($Context.Manifest["launch"]["pathPrepend"])) {
+      $path = [string]$item
+      # A backend expands {@...} tokens itself.
+      if ([string]::IsNullOrWhiteSpace($path) -or $path.Contains("{@")) {
+        continue
+      }
+      if (-not (Test-Path -LiteralPath (Resolve-GpPathRelativeToBase -BasePath $stageRoot -Path $path) -PathType Container)) {
+        $issues.Add("launch.pathPrepend lists '$path', but the staged folder has no such folder: $stageRoot. If that stage is old, stage again. If the app doesn't need the folder, set launch.pathPrepend without it: leaving the setting out keeps the profile's list, and [] clears it.") | Out-Null
+      }
+    }
+  }
+
+  return [pscustomobject]@{
+    Issues    = [string[]]@($issues.ToArray())
+    StageRoot = $stageRoot
+    Checked   = [bool]$staged
+  }
+}
+
 function Resolve-GpBackendName {
   param(
     [Parameter(Mandatory = $true)]

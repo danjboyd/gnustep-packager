@@ -35,6 +35,14 @@ path.
 ## Command Intent
 - `manifest-check`
   Validate the resolved manifest contract
+  - It checks the syntax of the build and stage commands, joined with
+    `pipeline.shell.bootstrapCommands` as the pipeline runs them. Nothing is
+    run. `bash` and `sh` are checked on Linux and macOS, `pwsh` and
+    `powershell` with the PowerShell running the check. It says so when it
+    can't check: `msys2-bash`, a `bash` or `sh` with its own `program`, or a
+    shell that isn't there. A theme input's build command isn't checked.
+  - If the app is already staged, every `launch.pathPrepend` folder must be in
+    the staged folder. Before staging, this isn't checked.
 
 - `resolve-manifest`
   Show the manifest after defaults and backend defaults have been applied
