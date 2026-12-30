@@ -495,6 +495,11 @@ function Get-GpAppImageConfig {
     "latest"
   }
   $embedUpdateInformation = [bool]($backendUpdates.Contains("embedUpdateInformation") -and $backendUpdates["embedUpdateInformation"])
+  if ($updateSettings.Provider -eq "static-https-feed") {
+    # On by default, but it names a GitHub release. An explicit
+    # updateInformation is still embedded.
+    $embedUpdateInformation = $false
+  }
   $updateInformation = if ($backendUpdates.Contains("updateInformation") -and -not [string]::IsNullOrWhiteSpace([string]$backendUpdates["updateInformation"])) {
     [string]$backendUpdates["updateInformation"]
   } elseif ($updateSettings.Enabled -and $embedUpdateInformation) {
@@ -2296,7 +2301,7 @@ function New-GpAppImageUpdateAssetEntry {
     platform = $updateSettings.Platform
     kind = "appimage"
     name = $Config.ArtifactPlan.ArtifactName
-    url = Get-GpGitHubReleaseAssetUrl -UpdateSettings $updateSettings -AssetName $Config.ArtifactPlan.ArtifactName
+    url = Get-GpUpdateAssetUrl -UpdateSettings $updateSettings -AssetName $Config.ArtifactPlan.ArtifactName
     sha256 = Get-GpFileSha256 -Path $Artifacts.ArtifactPath
     sizeBytes = (Get-Item $Artifacts.ArtifactPath).Length
     updateInformation = $Config.Updates.UpdateInformation
@@ -2306,7 +2311,7 @@ function New-GpAppImageUpdateAssetEntry {
     $zsyncName = Split-Path -Leaf $Artifacts.ZsyncArtifactPath
     $asset["zsync"] = [ordered]@{
       name = $zsyncName
-      url = Get-GpGitHubReleaseAssetUrl -UpdateSettings $updateSettings -AssetName $zsyncName
+      url = Get-GpUpdateAssetUrl -UpdateSettings $updateSettings -AssetName $zsyncName
       sha256 = Get-GpFileSha256 -Path $Artifacts.ZsyncArtifactPath
       sizeBytes = (Get-Item $Artifacts.ZsyncArtifactPath).Length
     }

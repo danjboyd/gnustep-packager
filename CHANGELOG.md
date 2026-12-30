@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.1.25
+
+### Upgrading
+Change `@v0.1.24` to `@v0.1.25` in your `uses:` lines. Nothing else has to
+change.
+
+### Added
+- Updates from your own web server: `updates.provider: "static-https-feed"`,
+  with `updates.static.assetBaseUrl` and an optional
+  `updates.static.releaseNotesUrlPattern`, needs no `updates.github`. The new
+  `scripts/publish-static-updates.ps1` checks a signed release and puts it into
+  the server's folder, feed last. GitHub stays the default, and its output is
+  unchanged. See
+  [docs/update-feed-contract.md](docs/update-feed-contract.md#self-hosted-updates).
+
 ## v0.1.24
 
 ### Upgrading

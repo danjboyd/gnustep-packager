@@ -1982,8 +1982,8 @@ function Test-GpManifest {
       if ($updates.Contains("provider")) {
         if (-not (Test-StringValue $updates["provider"])) {
           Add-Issue "updates.provider must be a non-empty string when present."
-        } elseif ([string]$updates["provider"] -ne "github-release-feed") {
-          Add-Issue "updates.provider must be 'github-release-feed' when present."
+        } elseif ([string]$updates["provider"] -notin @("github-release-feed", "static-https-feed")) {
+          Add-Issue "updates.provider must be 'github-release-feed' or 'static-https-feed' when present."
         }
       }
 
@@ -2026,6 +2026,32 @@ function Test-GpManifest {
           foreach ($optionalKey in @("owner", "repo", "tagPattern", "releaseNotesUrlPattern")) {
             if ($github.Contains($optionalKey) -and ($github[$optionalKey] -ne $null) -and (-not ($github[$optionalKey] -is [string]))) {
               Add-Issue "updates.github.$optionalKey must be a string when present."
+            }
+          }
+        }
+      }
+
+      if ($updates.Contains("static")) {
+        if (-not ($updates["static"] -is [System.Collections.IDictionary])) {
+          Add-Issue "updates.static must be an object when present."
+        } else {
+          foreach ($optionalKey in @("assetBaseUrl", "releaseNotesUrlPattern")) {
+            $pattern = $updates["static"][$optionalKey]
+            if ($null -eq $pattern -or (($pattern -is [string]) -and [string]::IsNullOrWhiteSpace($pattern))) {
+              continue
+            }
+            if (-not ($pattern -is [string])) {
+              Add-Issue "updates.static.$optionalKey must be a string when present."
+              continue
+            }
+            $filled = $pattern -creplace '\{(name|version|packageId|backend|channel|tag)\}', 'x'
+            if ($filled -match '[{}]') {
+              Add-Issue "updates.static.$optionalKey has an unknown token. Known tokens: {name}, {version}, {packageId}, {backend}, {channel}, {tag}."
+              continue
+            }
+            $problem = Get-GpStaticUrlProblem -Url $filled -AllowQuery:($optionalKey -eq "releaseNotesUrlPattern")
+            if ($null -ne $problem) {
+              Add-Issue "updates.static.$optionalKey $problem"
             }
           }
         }
@@ -2212,8 +2238,16 @@ function Test-GpManifest {
   if ($Manifest.Contains("updates") -and ($Manifest["updates"] -is [System.Collections.IDictionary])) {
     $updates = $Manifest["updates"]
     if ($updates.Contains("enabled") -and $updates["enabled"]) {
+      $usesStaticProvider = $updates.Contains("provider") -and ([string]$updates["provider"] -eq "static-https-feed")
       $github = if ($updates.Contains("github") -and ($updates["github"] -is [System.Collections.IDictionary])) { $updates["github"] } else { $null }
-      if ($null -eq $github) {
+      if ($usesStaticProvider) {
+        $static = if ($updates.Contains("static") -and ($updates["static"] -is [System.Collections.IDictionary])) { $updates["static"] } else { @{} }
+        if (-not (Test-StringValue $static["assetBaseUrl"])) {
+          Add-Issue "Missing required string: updates.static.assetBaseUrl"
+        } elseif (-not ([string]$static["assetBaseUrl"]).Contains("{version}") -and -not ([string]$static["assetBaseUrl"]).Contains("{tag}")) {
+          Add-Issue "updates.static.assetBaseUrl must contain {version} or {tag}, so that a new release never replaces an older one's files."
+        }
+      } elseif ($null -eq $github) {
         Add-Issue "updates.github must be an object when updates.enabled is true."
       } else {
         foreach ($requiredKey in @("owner", "repo", "tagPattern")) {
@@ -2238,6 +2272,11 @@ function Test-GpManifest {
 
         if ([string]::IsNullOrWhiteSpace($backendFeedUrl) -and [string]::IsNullOrWhiteSpace($sharedFeedUrl)) {
           Add-Issue "A feed URL is required for backend '$backendName' when updates.enabled is true. Set updates.feedUrl or backends.$backendName.updates.feedUrl."
+        } elseif ($usesStaticProvider) {
+          $problem = Get-GpStaticUrlProblem -Url $(if ([string]::IsNullOrWhiteSpace($backendFeedUrl)) { $sharedFeedUrl } else { $backendFeedUrl })
+          if ($null -ne $problem) {
+            Add-Issue "The feed URL for backend '$backendName' $problem"
+          }
         }
       }
     }
@@ -3487,6 +3526,30 @@ function Get-GpArtifactSidecarPath {
   return (Join-Path $artifactDirectory ("{0}.{1}" -f $artifactBaseName, $Suffix))
 }
 
+# Why a URL can't be used by the static-https-feed provider, or null if it can.
+# The package and its feed are public to whoever can open them, so a password or
+# token in a URL would be too.
+function Get-GpStaticUrlProblem {
+  param(
+    [AllowNull()]
+    [AllowEmptyString()]
+    [string]$Url,
+    [switch]$AllowQuery
+  )
+
+  $uri = $null
+  if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne "https" -or [string]::IsNullOrEmpty($uri.Host)) {
+    return "must be a full https:// URL."
+  }
+  if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+    return "must not contain a user name or password."
+  }
+  if (-not $AllowQuery -and ($Url.Contains("?") -or $Url.Contains("#"))) {
+    return "must not contain a query ('?') or a fragment ('#')."
+  }
+  return $null
+}
+
 function Get-GpUpdateProviderKind {
   return "github-release-feed"
 }
@@ -3716,6 +3779,27 @@ function Get-GpUpdateSettings {
   } else {
     $null
   }
+  $assetBaseUrl = $null
+  if ($provider -eq "static-https-feed") {
+    # Nothing here may come from GitHub settings: defaults.json fills some in.
+    $static = if ($updates.Contains("static") -and ($updates["static"] -is [System.Collections.IDictionary])) { $updates["static"] } else { @{} }
+    $urlTokens = @{}
+    foreach ($key in @("name", "version", "packageId", "backend", "channel")) {
+      $urlTokens[$key] = [System.Uri]::EscapeDataString([string]$tokenMap[$key])
+    }
+    $urlTokens["tag"] = [System.Uri]::EscapeDataString($resolvedTag)
+    $githubOwner = $null
+    $githubRepo = $null
+    $releaseNotesUrlPattern = $null
+    $releaseNotesUrl = $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$static["assetBaseUrl"])) {
+      $assetBaseUrl = (Resolve-GpPatternTokens -Pattern ([string]$static["assetBaseUrl"]) -Tokens $urlTokens).TrimEnd("/") + "/"
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$static["releaseNotesUrlPattern"])) {
+      $releaseNotesUrlPattern = [string]$static["releaseNotesUrlPattern"]
+      $releaseNotesUrl = Resolve-GpPatternTokens -Pattern $releaseNotesUrlPattern -Tokens $urlTokens
+    }
+  }
   $feedUrl = if ($backendUpdates.Contains("feedUrl") -and -not [string]::IsNullOrWhiteSpace([string]$backendUpdates["feedUrl"])) {
     [string]$backendUpdates["feedUrl"]
   } elseif ($updates.Contains("feedUrl") -and -not [string]::IsNullOrWhiteSpace([string]$updates["feedUrl"])) {
@@ -3735,6 +3819,10 @@ function Get-GpUpdateSettings {
     Backend = $Backend
     Platform = Get-GpUpdatePlatform -Backend $Backend -Architecture (Get-GpBackendArchitecture -Backend $Backend -Manifest $Context.Manifest)
     RuntimeConfigRelativePath = Get-GpUpdateRuntimeConfigRelativePath -MetadataRootRelative ([string]$payload["metadataRoot"])
+    # Where the release's files are served, for static-https-feed; else null.
+    AssetBaseUrl = $assetBaseUrl
+    # Tag and ReleaseNotesUrl are set for every provider; Owner and Repo only
+    # for github-release-feed.
     GitHub = [pscustomobject]@{
       Owner = $githubOwner
       Repo = $githubRepo
@@ -3766,6 +3854,24 @@ function Get-GpGitHubReleaseAssetUrl {
     [string]$UpdateSettings.GitHub.Repo,
     [System.Uri]::EscapeDataString([string]$UpdateSettings.GitHub.Tag),
     [System.Uri]::EscapeDataString($AssetName))
+}
+
+# The download URL of one of a release's files, for either provider.
+function Get-GpUpdateAssetUrl {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$UpdateSettings,
+    [Parameter(Mandatory = $true)]
+    [string]$AssetName
+  )
+
+  if ([string]$UpdateSettings.Provider -ne "static-https-feed") {
+    return (Get-GpGitHubReleaseAssetUrl -UpdateSettings $UpdateSettings -AssetName $AssetName)
+  }
+  if ([string]::IsNullOrWhiteSpace([string]$UpdateSettings.AssetBaseUrl)) {
+    return $null
+  }
+  return ([string]$UpdateSettings.AssetBaseUrl + [System.Uri]::EscapeDataString($AssetName))
 }
 
 function Write-GpUpdateRuntimeConfig {
@@ -3815,6 +3921,10 @@ function Write-GpUpdateRuntimeConfig {
         tag = $settings.GitHub.Tag
       }
     }
+  }
+
+  if ($settings.Provider -eq "static-https-feed") {
+    $document["updates"].Remove("github")
   }
 
   if (-not [string]::IsNullOrWhiteSpace($LauncherRelativePath)) {
@@ -3972,6 +4082,9 @@ function New-GpUpdateFeedDocument {
       }
     )
   }
+  if ($settings.Provider -eq "static-https-feed") {
+    $document["source"] = [ordered]@{ static = [ordered]@{ assetBaseUrl = $settings.AssetBaseUrl } }
+  }
   # Additive within formatVersion 1: catalogs and download pages read these;
   # the updater ignores them.
   if ($package.Contains("summary") -and ($package["summary"] -is [string]) -and -not [string]::IsNullOrWhiteSpace($package["summary"])) {
@@ -3980,7 +4093,7 @@ function New-GpUpdateFeedDocument {
   if ($null -ne $Icon) {
     $document["package"]["icon"] = [ordered]@{
       name = $Icon.Name
-      url = Get-GpGitHubReleaseAssetUrl -UpdateSettings $settings -AssetName $Icon.Name
+      url = Get-GpUpdateAssetUrl -UpdateSettings $settings -AssetName $Icon.Name
       sha256 = $Icon.Sha256
       width = $Icon.Width
       height = $Icon.Height

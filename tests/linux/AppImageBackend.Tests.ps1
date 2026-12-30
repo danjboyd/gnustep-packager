@@ -527,6 +527,23 @@ Describe "AppImage backend" {
       }
     }
 
+    It "embeds no GitHub update information for a self-hosted app" {
+      $context = Get-GpManifestContext -Path (Join-Path $script:repoRoot "examples/sample-linux/package.manifest.json")
+      $context.Manifest["updates"] = @{
+        enabled = $true; provider = "static-https-feed"; channel = "stable"
+        feedUrl = "https://updates.example.invalid/stable.json"
+        static = @{ assetBaseUrl = "https://updates.example.invalid/{version}/" }
+      }
+      $context.Manifest["backends"]["appimage"]["updates"] = @{ embedUpdateInformation = $true }
+      $config = Get-GpAppImageConfig -Context $context
+      Assert-GpTrue -Condition ([string]::IsNullOrEmpty($config.Updates.UpdateInformation)) -Message "A self-hosted app has no GitHub release to name."
+      Assert-GpTrue -Condition (-not $config.Updates.EmbedUpdateInformation) -Message "The metadata should say nothing was embedded."
+
+      $explicit = "zsync|https://updates.example.invalid/latest.zsync"
+      $context.Manifest["backends"]["appimage"]["updates"]["updateInformation"] = $explicit
+      Assert-GpEqual -Actual (Get-GpAppImageConfig -Context $context).Updates.UpdateInformation -Expected $explicit -Message "Explicit update information should still be embedded."
+    }
+
     It "passes the caller's environment to the app as GP_HOST_*" {
       # docs/launch-contract.md describes this as a stable interface: set
       # (even empty) becomes GP_HOST_<name>, unset goes into GP_HOST_UNSET, a
