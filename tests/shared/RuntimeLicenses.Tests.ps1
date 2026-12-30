@@ -123,6 +123,29 @@ Describe "Licence texts of runtime libraries" {
     $result.Missing | Should -Be @("libgnustep-base.so.1.31")
   }
 
+  It "warns when the Debian package that owns a library has no copyright file" -Skip:$IsWindows {
+    # GNUstep built and packaged locally, for example.
+    $installed = Join-Path $script:system "usr/lib/libgnustep-gui.so.0.32"
+    New-GpLicenseTestFile -Path $installed -Text "gui"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/lib/libgnustep-gui.so.0.32") -Text "gui"
+    Mock Get-Command { "dpkg" } -ParameterFilter { $Name -eq "dpkg" }
+    Mock Get-Command { $null }
+    Mock Invoke-GpPackageQuery {
+      if ($FilePath -eq "dpkg") {
+        return @("gnustep-clang-libs-gui: $installed")
+      }
+      return @("gnustep-clang-libs-gui|0.32.0-1|")
+    }
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "linux" -DocumentationRoot (Join-Path $script:system "usr/share/doc")
+
+    @($result.Entries).Count | Should -Be 0
+    @($result.Missing).Count | Should -Be 0
+    $result.WithoutText | Should -Be @("libgnustep-gui.so.0.32")
+    Get-GpMissingLicenseWarning -Missing $result.Missing -WithoutText $result.WithoutText |
+      Should -Match "1 runtime library .*no licence file: libgnustep-gui\.so\.0\.32\."
+  }
+
   It "finds a real library's licence with the host's dpkg" {
     if (-not $IsLinux -or -not (Get-Command dpkg -ErrorAction SilentlyContinue)) {
       Set-ItResult -Skipped -Because "it needs dpkg"
