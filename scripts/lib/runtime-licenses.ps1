@@ -54,7 +54,8 @@ function Add-GpInstalledLibraryCandidate {
     [string]$Path
   )
 
-  $name = $Path.Substring($Path.LastIndexOf("/") + 1)
+  # Either separator: Join-Path writes "\" on Windows.
+  $name = [System.IO.Path]::GetFileName($Path)
   if (-not $Candidates.ContainsKey($name)) {
     $Candidates[$name] = [System.Collections.Generic.List[psobject]]::new()
   }
