@@ -2831,6 +2831,223 @@ function Test-GpMsiDefaultsStoreSeed {
   return $record
 }
 
+# Windows Installer's own answers about packages and installed products. Kept behind the small
+# functions below so tests can replace them.
+function Initialize-GpMsiInstallerApi {
+  if ("GnustepPackager.MsiApi" -as [type]) {
+    return
+  }
+
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace GnustepPackager {
+  public static class MsiApi {
+    const uint Success = 0, MoreData = 234, NoMoreItems = 259;
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    static extern uint MsiOpenDatabaseW(string path, IntPtr persist, out uint database);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    static extern uint MsiDatabaseOpenViewW(uint database, string query, out uint view);
+    [DllImport("msi.dll")]
+    static extern uint MsiViewExecute(uint view, uint record);
+    [DllImport("msi.dll")]
+    static extern uint MsiViewFetch(uint view, out uint record);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    static extern uint MsiRecordGetStringW(uint record, uint field, StringBuilder value, ref uint length);
+    [DllImport("msi.dll")]
+    static extern uint MsiCloseHandle(uint handle);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    static extern uint MsiEnumRelatedProductsW(string upgradeCode, uint reserved, uint index, StringBuilder productCode);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    static extern int MsiQueryProductStateW(string productCode);
+
+    static void Check(uint code, string what) {
+      if (code != Success) throw new InvalidOperationException(what + " failed with Windows Installer error " + code + ".");
+    }
+
+    public static string GetProperty(string path, string name) {
+      uint database = 0, view = 0, record = 0;
+      try {
+        // A null persist mode opens the package read-only.
+        Check(MsiOpenDatabaseW(path, IntPtr.Zero, out database), "Opening " + path);
+        Check(MsiDatabaseOpenViewW(database, "SELECT `Value` FROM `Property` WHERE `Property` = '" + name + "'", out view), "Reading " + name);
+        Check(MsiViewExecute(view, 0), "Reading " + name);
+        Check(MsiViewFetch(view, out record), "Reading " + name);
+        uint length = 256;
+        StringBuilder value = new StringBuilder((int)length);
+        uint code = MsiRecordGetStringW(record, 1, value, ref length);
+        if (code == MoreData) {
+          length++;
+          value = new StringBuilder((int)length);
+          code = MsiRecordGetStringW(record, 1, value, ref length);
+        }
+        Check(code, "Reading " + name);
+        return value.ToString();
+      } finally {
+        if (record != 0) MsiCloseHandle(record);
+        if (view != 0) MsiCloseHandle(view);
+        if (database != 0) MsiCloseHandle(database);
+      }
+    }
+
+    // Installed or advertised products with this upgrade code, for this user and for the machine.
+    public static string[] GetRelatedProducts(string upgradeCode) {
+      List<string> products = new List<string>();
+      for (uint index = 0; ; index++) {
+        StringBuilder product = new StringBuilder(39);
+        uint code = MsiEnumRelatedProductsW(upgradeCode, 0, index, product);
+        if (code == NoMoreItems) return products.ToArray();
+        Check(code, "Listing products with upgrade code " + upgradeCode);
+        products.Add(product.ToString());
+      }
+    }
+
+    public static int GetProductState(string productCode) {
+      return MsiQueryProductStateW(productCode);
+    }
+  }
+}
+'@
+}
+
+function Get-GpMsiPackageProperty {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+
+  Initialize-GpMsiInstallerApi
+  return [GnustepPackager.MsiApi]::GetProperty($Path, $Name)
+}
+
+function Get-GpMsiRelatedProductCodes {
+  param([Parameter(Mandatory = $true)][string]$UpgradeCode)
+
+  Initialize-GpMsiInstallerApi
+  return [string[]]@([GnustepPackager.MsiApi]::GetRelatedProducts($UpgradeCode))
+}
+
+# INSTALLSTATE: 5 installed for this user or the machine, 1 advertised, 2 installed for another
+# user, -1 unknown to Windows Installer. Anything else is an error or a broken registration.
+function Get-GpMsiProductState {
+  param([Parameter(Mandatory = $true)][string]$ProductCode)
+
+  Initialize-GpMsiInstallerApi
+  return [GnustepPackager.MsiApi]::GetProductState($ProductCode)
+}
+
+function Invoke-GpMsiExec {
+  param([Parameter(Mandatory = $true)][string[]]$ArgumentList)
+
+  $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $ArgumentList
+  return [int]$process.ExitCode
+}
+
+# Start-Process joins its arguments with spaces and adds no quotes.
+function ConvertTo-GpMsiExecArgument {
+  param([Parameter(Mandatory = $true)][string]$Path)
+
+  if ($Path.Contains('"')) {
+    throw "msiexec can't be given a path with a quotation mark: $Path"
+  }
+  return ('"{0}"' -f $Path)
+}
+
+function ConvertTo-GpMsiGuid {
+  param(
+    [AllowNull()][AllowEmptyString()][string]$Value,
+    [Parameter(Mandatory = $true)][string]$What
+  )
+
+  $guid = [guid]::Empty
+  if (-not [guid]::TryParse($Value, [ref]$guid) -or $guid -eq [guid]::Empty) {
+    throw "$What isn't a usable GUID: '$Value'."
+  }
+  return $guid.ToString("B").ToUpperInvariant()
+}
+
+# Validation installs the package for the current user, or for the machine, and then uninstalls it.
+# With the app already installed, that would replace the user's copy and then remove it. So this
+# refuses unless Windows Installer clearly says that nothing related is installed, and returns the
+# package's product code. It's a check, not a lock: another installer can still start after it.
+function Assert-GpMsiValidationTargetIsFree {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Config,
+    [Parameter(Mandatory = $true)][string]$ArtifactPath,
+    [Parameter(Mandatory = $true)][string[]]$InstalledPaths,
+    [string]$LogPath
+  )
+
+  $advice = "Validation installs the package here and then uninstalls it, so nothing was installed. Use a disposable machine or another Windows account, or pass -SkipBackendValidation to run-packaging-pipeline.ps1."
+  try {
+    $productCode = ConvertTo-GpMsiGuid -Value (Get-GpMsiPackageProperty -Path $ArtifactPath -Name "ProductCode") -What "The package's ProductCode"
+    $packageUpgradeCode = ConvertTo-GpMsiGuid -Value (Get-GpMsiPackageProperty -Path $ArtifactPath -Name "UpgradeCode") -What "The package's UpgradeCode"
+    $manifestUpgradeCode = ConvertTo-GpMsiGuid -Value $Config.UpgradeCode -What "backends.msi.upgradeCode"
+    if ($packageUpgradeCode -ne $manifestUpgradeCode) {
+      throw "The package's upgrade code $packageUpgradeCode isn't the manifest's $manifestUpgradeCode."
+    }
+    $related = @(Get-GpMsiRelatedProductCodes -UpgradeCode $packageUpgradeCode)
+    $state = Get-GpMsiProductState -ProductCode $productCode
+    # A copy Windows Installer doesn't know of, such as an unpacked one: installing would overwrite it.
+    $present = @($InstalledPaths | Where-Object { Test-Path -LiteralPath $_ -ErrorAction Stop })
+  } catch {
+    throw "MSI validation can't tell whether the app is already installed: $($_.Exception.Message) $advice"
+  }
+
+  if ($related.Count -gt 0) {
+    throw "MSI validation stopped: $($Config.ProductName) is already installed or advertised here ($([string]::Join(', ', $related))). It would be replaced and then removed. $advice"
+  }
+  if ($state -ne -1) {
+    throw "MSI validation stopped: Windows Installer already knows this package ($productCode, state $state). $advice"
+  }
+  if ($present.Count -gt 0) {
+    throw "MSI validation stopped: the app's files are already there without an installed product ($([string]::Join(', ', $present))). $advice"
+  }
+
+  Write-GpMsiLogLine -LogPath $LogPath -Message ("No installed product shares upgrade code {0}; this package is {1}" -f $packageUpgradeCode, $productCode)
+  return $productCode
+}
+
+# After a failure, uninstalls the product by its product code, but only if this run's own msiexec is
+# confirmed to have installed it. Otherwise it leaves everything alone and says so. Never throws: the
+# failure that led here is the one to report.
+function Resolve-GpMsiFailedValidationInstall {
+  param(
+    [Parameter(Mandatory = $true)][string]$ProductCode,
+    [Parameter(Mandatory = $true)][bool]$InstalledByThisRun,
+    [Parameter(Mandatory = $true)][string]$UninstallLog,
+    [string]$LogPath
+  )
+
+  try {
+    $state = Get-GpMsiProductState -ProductCode $ProductCode
+    if ($state -eq -1) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("Clean-up: {0} isn't installed, so there's nothing to remove" -f $ProductCode)
+      return
+    }
+    if (-not $InstalledByThisRun) {
+      throw "It isn't certain that this run installed it (state $state), so it was left alone."
+    }
+    if ($state -ne 5) {
+      throw "Windows Installer reports state $state, so it was left alone."
+    }
+    $exitCode = Invoke-GpMsiExec -ArgumentList @("/x", $ProductCode, "/qn", "/norestart", "/l*v", (ConvertTo-GpMsiExecArgument -Path $UninstallLog))
+    if ($exitCode -notin @(0, 3010, 1641)) {
+      throw "The uninstall failed with exit code $exitCode. See $UninstallLog."
+    }
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Clean-up: uninstalled {0}, which this run had installed (exit code {1})" -f $ProductCode, $exitCode)
+  } catch {
+    $message = "The app may still be installed after the failed MSI validation ($ProductCode): $($_.Exception.Message)"
+    # A log that can't be written mustn't replace the first error either.
+    try { Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $message) } catch { }
+    Write-Warning $message -WarningAction Continue
+  }
+}
+
 function Invoke-GpMsiValidation {
   param(
     [Parameter(Mandatory = $true)]
@@ -2897,81 +3114,111 @@ function Invoke-GpMsiValidation {
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Validation artifact: {0}" -f $artifactPath)
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Expected install path: {0}" -f $installPath)
   Write-GpMsiLogLine -LogPath $LogPath -Message ("Validation logs: install={0}; uninstall={1}" -f $installLog, $uninstallLog)
-  Write-GpMsiLogLine -LogPath $LogPath -Message ("Installing MSI: {0}" -f $artifactPath)
-  $installProcess = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @("/i", $artifactPath, "/qn", "/norestart", "/l*v", $installLog)
-  if ($installProcess.ExitCode -ne 0) {
-    throw "MSI install failed with exit code $($installProcess.ExitCode). See $installLog and $(Get-GpMsiDiagnosticsDocPath)."
-  }
+  $productCode = Assert-GpMsiValidationTargetIsFree -Config $config -ArtifactPath $artifactPath -InstalledPaths @($launcherPath, $appPath) -LogPath $LogPath
 
-  if (-not (Test-Path $launcherPath)) {
-    throw "Expected launcher was not installed: $launcherPath"
-  }
+  # True only once this run's own msiexec has reported success and the product is installed. That the
+  # product appeared isn't proof by itself: another installer may have put it there.
+  $installedByThisRun = $false
+  $uninstallTried = $false
+  try {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installing MSI: {0}" -f $artifactPath)
+    $installExitCode = Invoke-GpMsiExec -ArgumentList @("/i", (ConvertTo-GpMsiExecArgument -Path $artifactPath), "/qn", "/norestart", "/l*v", (ConvertTo-GpMsiExecArgument -Path $installLog))
+    # 3010 and 1641 mean installed, with a restart needed: still a failure here, but ours to undo.
+    if ($installExitCode -in @(0, 3010, 1641)) {
+      $installedState = Get-GpMsiProductState -ProductCode $productCode
+      $installedByThisRun = $installedState -eq 5
+    }
+    if ($installExitCode -ne 0) {
+      throw "MSI install failed with exit code $installExitCode. See $installLog and $(Get-GpMsiDiagnosticsDocPath)."
+    }
+    if (-not $installedByThisRun) {
+      throw "MSI install reported success, but Windows Installer reports state $installedState for $productCode. See $installLog."
+    }
 
-  if (-not (Test-Path $runtimePath)) {
-    throw "Expected runtime root was not installed: $runtimePath"
-  }
+    if (-not (Test-Path $launcherPath)) {
+      throw "Expected launcher was not installed: $launcherPath"
+    }
 
-  if (-not (Test-Path $appPath)) {
-    throw "Expected packaged application executable was not installed: $appPath"
-  }
+    if (-not (Test-Path $runtimePath)) {
+      throw "Expected runtime root was not installed: $runtimePath"
+    }
 
-  Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed launcher path: {0}" -f $launcherPath)
-  Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed app path: {0}" -f $appPath)
-  Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime path: {0}" -f $runtimePath)
-  $caBundleStatus = Get-GpTlsCaBundleStatus -Context $Context -RootPath $installPath
-  if ($caBundleStatus.Warning) {
-    Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $caBundleStatus.Warning)
-    Write-Warning $caBundleStatus.Warning
-  } elseif ($caBundleStatus.Source) {
-    Write-GpMsiLogLine -LogPath $LogPath -Message ("CA bundle: {0}" -f $caBundleStatus.Source)
-  }
-  $installedContract = Invoke-GpPackageContractAssertions -Context $Context -Scope "installed" -Backend "msi" -RootPath $installPath
-  foreach ($line in @($installedContract.Lines)) {
-    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed contract: {0}" -f $line)
-  }
-  if ($installedContract.HasIssues) {
-    throw "MSI validation failed: installed-result contract drift detected. See $LogPath."
-  }
+    if (-not (Test-Path $appPath)) {
+      throw "Expected packaged application executable was not installed: $appPath"
+    }
 
-  $installedRuntimeAudit = Get-GpMsiRuntimeClosureAnalysis `
-    -Context $Context `
-    -Config $config `
-    -InstallRoot $installPath `
-    -SearchRoots @() `
-    -LogPath $LogPath
-  foreach ($line in @(Get-GpMsiMissingDependencySummaryLines -Analysis $installedRuntimeAudit)) {
-    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime audit: {0}" -f $line)
-  }
-  $installedRuntimeClosure = Resolve-GpMsiRuntimeClosureResult `
-    -UnresolvedDependencies @($installedRuntimeAudit.MissingDependencyNames) `
-    -IgnoredDependencies @($config.IgnoredRuntimeDependencies)
-  if (@($installedRuntimeClosure.IgnoredDependencies).Count -gt 0) {
-    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime audit ignored unresolved dependencies: {0}" -f ([string]::Join(", ", @($installedRuntimeClosure.IgnoredDependencies))))
-  }
-  if (@($installedRuntimeClosure.UnresolvedDependencies).Count -gt 0) {
-    $auditMessage = Get-GpMsiInstalledRuntimeAuditFailureMessage -Analysis $installedRuntimeAudit
-    throw "$auditMessage See $(Get-GpMsiDiagnosticsDocPath)."
-  }
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed launcher path: {0}" -f $launcherPath)
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed app path: {0}" -f $appPath)
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime path: {0}" -f $runtimePath)
+    $caBundleStatus = Get-GpTlsCaBundleStatus -Context $Context -RootPath $installPath
+    if ($caBundleStatus.Warning) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $caBundleStatus.Warning)
+      Write-Warning $caBundleStatus.Warning
+    } elseif ($caBundleStatus.Source) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("CA bundle: {0}" -f $caBundleStatus.Source)
+    }
+    $installedContract = Invoke-GpPackageContractAssertions -Context $Context -Scope "installed" -Backend "msi" -RootPath $installPath
+    foreach ($line in @($installedContract.Lines)) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed contract: {0}" -f $line)
+    }
+    if ($installedContract.HasIssues) {
+      throw "MSI validation failed: installed-result contract drift detected. See $LogPath."
+    }
 
-  if ($RunSmoke -or $validationPlan.Enabled) {
-    Invoke-GpMsiSmokeLaunch `
-      -LauncherPath $launcherPath `
-      -AppPath $appPath `
-      -WorkingDirectory $installPath `
-      -TimeoutSeconds $validationPlan.TimeoutSeconds `
-      -StayAliveSeconds $validationPlan.StayAliveSeconds `
+    $installedRuntimeAudit = Get-GpMsiRuntimeClosureAnalysis `
+      -Context $Context `
+      -Config $config `
+      -InstallRoot $installPath `
+      -SearchRoots @() `
       -LogPath $LogPath
-    Test-GpMsiDefaultsStoreSeed -Config $config -InstallPath $installPath -LogPath $LogPath | Out-Null
-  }
+    foreach ($line in @(Get-GpMsiMissingDependencySummaryLines -Analysis $installedRuntimeAudit)) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime audit: {0}" -f $line)
+    }
+    $installedRuntimeClosure = Resolve-GpMsiRuntimeClosureResult `
+      -UnresolvedDependencies @($installedRuntimeAudit.MissingDependencyNames) `
+      -IgnoredDependencies @($config.IgnoredRuntimeDependencies)
+    if (@($installedRuntimeClosure.IgnoredDependencies).Count -gt 0) {
+      Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime audit ignored unresolved dependencies: {0}" -f ([string]::Join(", ", @($installedRuntimeClosure.IgnoredDependencies))))
+    }
+    if (@($installedRuntimeClosure.UnresolvedDependencies).Count -gt 0) {
+      $auditMessage = Get-GpMsiInstalledRuntimeAuditFailureMessage -Analysis $installedRuntimeAudit
+      throw "$auditMessage See $(Get-GpMsiDiagnosticsDocPath)."
+    }
 
-  Write-GpMsiLogLine -LogPath $LogPath -Message ("Uninstalling MSI: {0}" -f $artifactPath)
-  $uninstallProcess = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @("/x", $artifactPath, "/qn", "/norestart", "/l*v", $uninstallLog)
-  if ($uninstallProcess.ExitCode -ne 0) {
-    throw "MSI uninstall failed with exit code $($uninstallProcess.ExitCode). See $uninstallLog and $(Get-GpMsiDiagnosticsDocPath)."
-  }
+    if ($RunSmoke -or $validationPlan.Enabled) {
+      Invoke-GpMsiSmokeLaunch `
+        -LauncherPath $launcherPath `
+        -AppPath $appPath `
+        -WorkingDirectory $installPath `
+        -TimeoutSeconds $validationPlan.TimeoutSeconds `
+        -StayAliveSeconds $validationPlan.StayAliveSeconds `
+        -LogPath $LogPath
+      Test-GpMsiDefaultsStoreSeed -Config $config -InstallPath $installPath -LogPath $LogPath | Out-Null
+    }
 
-  if (Test-Path $launcherPath) {
-    throw "Launcher still present after MSI uninstall: $launcherPath"
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Uninstalling MSI: {0} ({1})" -f $productCode, $artifactPath)
+    # From here the clean-up below must not remove anything: if this check fails or finds a change,
+    # whatever is installed by then may be someone else's.
+    $installedByThisRun = $false
+    $stateBeforeUninstall = Get-GpMsiProductState -ProductCode $productCode
+    if ($stateBeforeUninstall -ne 5) {
+      throw "The installed product changed during validation: Windows Installer now reports state $stateBeforeUninstall for $productCode."
+    }
+    $uninstallArguments = @("/x", $productCode, "/qn", "/norestart", "/l*v", (ConvertTo-GpMsiExecArgument -Path $uninstallLog))
+    $uninstallTried = $true
+    $uninstallExitCode = Invoke-GpMsiExec -ArgumentList $uninstallArguments
+    if ($uninstallExitCode -ne 0) {
+      throw "MSI uninstall failed with exit code $uninstallExitCode. See $uninstallLog and $(Get-GpMsiDiagnosticsDocPath)."
+    }
+
+    if (Test-Path $launcherPath) {
+      throw "Launcher still present after MSI uninstall: $launcherPath"
+    }
+  } catch {
+    if (-not $uninstallTried) {
+      Resolve-GpMsiFailedValidationInstall -ProductCode $productCode -InstalledByThisRun $installedByThisRun -UninstallLog $uninstallLog -LogPath $LogPath
+    }
+    throw
   }
 
   return [pscustomobject]@{

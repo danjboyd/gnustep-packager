@@ -35,7 +35,10 @@ support table.
   known optional imports.
 - **Smoke validation**: MSI install, launch, and uninstall; AppImage extract,
   desktop-entry, and launch checks; DMG `hdiutil verify`, `codesign`, and
-  Gatekeeper assessment.
+  Gatekeeper assessment. **MSI validation really installs, starts and
+  uninstalls the app in the account that runs it.** On a machine people use,
+  pass `-SkipBackendValidation`; see
+  [MSI validation](docs/windows-msi-triage.md#validation).
 - **Theme provisioning**: `themeInputs` builds GNUstep themes (for example
   WinUITheme) from their own repos and bundles them, so apps don't need their
   own clone-and-copy scripts.

@@ -70,6 +70,17 @@
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
 
+### Fixed
+
+- MSI validation, which installs and then uninstalls the package, now asks
+  Windows Installer first whether the app is already installed. It refuses if a
+  product with the same `upgradeCode` is there, or if it can't tell, instead of
+  replacing that copy and removing it. After a failed check, it uninstalls only
+  an install it can confirm was its own. An installer running at the same time
+  can still get past these checks. Pass `-SkipBackendValidation` to build where
+  the app is installed. See
+  [docs/windows-msi-triage.md](docs/windows-msi-triage.md#validation).
+
 ## v0.1.24
 
 ### Upgrading
