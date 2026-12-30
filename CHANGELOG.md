@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.1.24
+
+### Upgrading
+Change `@v0.1.23` to `@v0.1.24` in your `uses:` lines. Nothing else has to
+change unless your own PowerShell script calls `scripts/gnustep-packager.ps1`
+directly (see below).
+
+### Fixed
+- `scripts/run-packaging-pipeline.ps1` now fails when the manifest is invalid.
+  Before, it printed the problems, ran no step and still exited 0 under
+  `pwsh -File`, so an old package in the output folder could pass for a new
+  one. A failed build, stage, package or validation step already stopped it.
+  If your own PowerShell script calls `scripts/gnustep-packager.ps1` directly
+  (`& gnustep-packager.ps1 ...`), an invalid manifest now throws an error that
+  stops your script, instead of setting `$LASTEXITCODE` to 1. Catch the error
+  if you want to go on. Run with `pwsh -File`, it still exits 1.
+
 ## v0.1.23
 
 ### Upgrading
