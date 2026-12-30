@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.1.26
+
+### Upgrading
+Change `@v0.1.25` to `@v0.1.26` in your `uses:` lines. No manifest has to
+change, but some checks are stricter. Before you upgrade, check these:
+
+- `manifest-check` now fails on a shell syntax error in a build, stage or
+  bootstrap command, and on a `launch.pathPrepend` folder that's missing from
+  an already staged app.
+- MSI validation refuses to run where the app is already installed. Pass
+  `-SkipBackendValidation` to build there.
+- AppImage validation without `-RunSmoke` launches the app on a private
+  display, which needs `Xvfb` and `xauth`.
+- The theme report inside an MSI is now formatVersion 2.
+
 ### Added
 
 - Manifest: `themeInputs[].licenses` ships a theme's own licence files. Each
