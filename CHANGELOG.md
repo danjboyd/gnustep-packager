@@ -9,9 +9,11 @@
   runtime from the toolchain got no texts at all.
 - ICU's licence text is found.
 
-### Changed
-- A notice in `compliance.runtimeNotices` named `libobjc`, or with a file
-  `libobjc.txt`, now takes `libobjc.so.4.6` out of the missing-licence warning.
+### Added
+- `libraries` on a `compliance.runtimeNotices` entry lists the libraries the
+  notice covers, so that one notice can take several out of the missing-licence
+  warning. `"libobjc"` or `"libobjc.so"` is enough for `libobjc.so.4.6`, there
+  and in the notice's own name.
 
 ## v0.1.27
 

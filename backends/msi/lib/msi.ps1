@@ -413,6 +413,7 @@ function Get-GpMsiRuntimeNoticeEntries {
       Homepage = $(if ($entry.ContainsKey("homepage")) { [string]$entry["homepage"] } else { $null })
       StageRelativePath = $stageRelativePath
       InstalledPath = $installedPath
+      Libraries = [string[]]@(if ($entry.ContainsKey("libraries")) { $entry["libraries"] })
     }) | Out-Null
   }
 

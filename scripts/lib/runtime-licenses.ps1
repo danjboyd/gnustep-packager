@@ -203,8 +203,16 @@ function Get-GpInstalledPackageDetails {
   return $details
 }
 
-# Without the libraries a notice is named after: "libobjc.so.4" or "libobjc"
-# for libobjc.so.4.6.
+# "libobjc" for libobjc.so.4.6, "zlib1" for zlib1.dll.
+function Get-GpLibraryBaseName {
+  param(
+    [string]$Name
+  )
+
+  return ($Name -replace '\.(dll|so(\.[0-9.]+)?)$', '')
+}
+
+# Without the libraries a notice covers.
 function Select-GpUncoveredLibraryNames {
   param(
     [string[]]$Names = @(),
@@ -212,7 +220,7 @@ function Select-GpUncoveredLibraryNames {
     [hashtable]$Declared
   )
 
-  return @($Names | Where-Object { -not $Declared.ContainsKey([System.IO.Path]::GetFileNameWithoutExtension($_)) -and -not $Declared.ContainsKey(($_ -replace '\.so(\.[0-9.]+)?$', '')) } | Sort-Object -Unique)
+  return @($Names | Where-Object { -not $Declared.ContainsKey((Get-GpLibraryBaseName -Name $_)) } | Sort-Object -Unique)
 }
 
 # Copies the licence texts of the libraries in PackageRoot to
@@ -229,7 +237,8 @@ function Copy-GpRuntimeLibraryLicenses {
     [Parameter(Mandatory = $true)]
     [ValidateSet("windows", "linux")]
     [string]$Platform,
-    # The manifest's own notices: a library named like one is covered by it.
+    # The manifest's own notices. One covers the libraries it lists, and a
+    # library named like it or its file.
     [object[]]$DeclaredEntries = @(),
     [string]$ToolchainRoot = $env:GP_GNUSTEP_CLI_ROOT,
     [string]$DocumentationRoot = "/usr/share/doc",
@@ -265,9 +274,11 @@ function Copy-GpRuntimeLibraryLicenses {
 
   $declared = @{}
   foreach ($entry in $DeclaredEntries) {
-    $declared[[string]$entry.Name] = $true
+    foreach ($name in @([string]$entry.Name) + @($entry.Libraries)) {
+      $declared[(Get-GpLibraryBaseName -Name $name)] = $true
+    }
     if (-not [string]::IsNullOrWhiteSpace($entry.StageRelativePath)) {
-      $declared[[System.IO.Path]::GetFileNameWithoutExtension([string]$entry.StageRelativePath)] = $true
+      $declared[(Get-GpLibraryBaseName -Name ([System.IO.Path]::GetFileNameWithoutExtension([string]$entry.StageRelativePath)))] = $true
     }
   }
 

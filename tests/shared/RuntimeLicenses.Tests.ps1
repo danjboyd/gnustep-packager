@@ -54,7 +54,7 @@ Describe "Licence texts of runtime libraries" {
     New-GpLicenseTestPackage -Root $script:system -Name "clang-unused" -Version "1-1" -Files @("clang64/bin/libunused.dll", "clang64/share/licenses/unused/COPYING")
     Mock Get-GpMsys2PacmanPath { Join-Path $script:system "usr/bin/pacman.exe" }
 
-    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows" -ToolchainRoot "" -DeclaredEntries @([pscustomobject]@{ Name = "WinUITheme theme"; StageRelativePath = "metadata/licenses/WinUITheme.txt" })
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows" -ToolchainRoot "" -DeclaredEntries @([pscustomobject]@{ Name = "WinUITheme theme"; StageRelativePath = "metadata/licenses/WinUITheme.txt"; Libraries = [string[]]@() })
 
     @($result.Entries).Name | Should -Be @("clang-cairo", "clang-gmp", "clang-zlib")
     $result.Entries[0].Version | Should -Be "1.18.4-4"
@@ -111,10 +111,20 @@ Describe "Licence texts of runtime libraries" {
     $result.WithoutText | Should -Be @("libgnutls-30.dll")
   }
 
-  It "drops a versioned library that a notice is named after from the warning" {
-    $declared = @{ "libobjc" = $true; "libdispatch.so.1" = $true }
-    Select-GpUncoveredLibraryNames -Names @("libobjc.so.4.6", "libobjc.so", "libdispatch.so.1.3", "libobjcxx.so.1") -Declared $declared |
-      Should -Be @("libobjcxx.so.1")
+  It "leaves the libraries a notice covers out of the warning" {
+    foreach ($name in @("libobjc.so.4.6", "libdispatch.so", "libBlocksRuntime.so", "libgsperf.so.0", "libGPUpdaterUI.so.0.1", "libdispatcher.so.1")) {
+      New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/lib/$name") -Text $name
+    }
+    Mock Get-Command { $null } -ParameterFilter { $Name -eq "dpkg" }
+    $declared = @(
+      [pscustomobject]@{ Name = "Grand Central Dispatch"; StageRelativePath = "licenses/swift.txt"; Libraries = [string[]]@("libdispatch.so", "libBlocksRuntime", "libgsperf.so.0") }
+      [pscustomobject]@{ Name = "libobjc.so.4"; StageRelativePath = $null; Libraries = [string[]]@() }
+      [pscustomobject]@{ Name = "Updater"; StageRelativePath = "licenses/libGPUpdaterUI.txt"; Libraries = [string[]]@() }
+    )
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "linux" -DeclaredEntries $declared
+
+    $result.Missing | Should -Be @("libdispatcher.so.1")
   }
 
   It "takes them from the Debian package, with the common licences it refers to" -Skip:$IsWindows {

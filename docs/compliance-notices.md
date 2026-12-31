@@ -15,6 +15,7 @@ Each `runtimeNotices` entry may declare:
 - `source`
 - `homepage`
 - `stageRelativePath`
+- `libraries`: the packaged libraries the notice covers
 
 `stageRelativePath` should point to a staged notice or license file that will be
 bundled into the package payload, typically under `metadata/licenses/`.
@@ -49,8 +50,9 @@ needed.
   libraries, and those from a toolchain that no package owns.
   Stage their licence files and list them in `compliance.runtimeNotices`,
   unless your notices already cover them. A notice takes a library out of the
-  warning if its name, or its file's, is the library's: `WinUITheme.txt` for
-  `WinUITheme.dll`, `libobjc.txt` for `libobjc.so.4.6`.
+  warning if its `libraries` has it, or if the notice or its file is named after
+  it, such as `WinUITheme.txt` for `WinUITheme.dll`. The ending doesn't count:
+  `libobjc`, `libobjc.so` and `libobjc.so.4` all cover `libobjc.so.4.6`.
 
 This covers the licence texts only. Some licences ask for more, such as access
 to the source, and that stays with you. The DMG backend doesn't do this.
