@@ -195,6 +195,7 @@ Primary inputs:
 - `artifact-name`
 - `artifact-retention-days`
 - `upload-logs`
+- `upload-logs-only`
 - `log-retention-days`
 - `sign-artifacts`
 - `sign-timestamp-url`
@@ -211,6 +212,13 @@ To save Actions storage, set `upload-logs: failure`. The `-logs`,
 job fails or is cancelled; `never` skips them, and `always` is the default.
 `log-retention-days` sets how long those three are kept; by default they follow
 `artifact-retention-days`. Neither input affects the `-packages` artifact.
+
+`upload-artifacts: false` uploads nothing, logs included. For a trial build
+that must not hand out its packages, add `upload-logs-only: true`: the three
+diagnostic artifacts are then uploaded, as `upload-logs` says, and the packages
+are not. The logs leave out `.AppImage`, `.msi` and `.dmg` files and the copies
+that validation unpacks or mounts. They do hold build output and what the app
+printed in the smoke run, which anyone can read in a public repository.
 
 For hosted Windows MSI runs, keep that diagnostic artifact with release
 candidate evidence. It is the handoff point for upstream issues because it
