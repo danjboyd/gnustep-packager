@@ -103,6 +103,7 @@ Describe "AppImage backend" {
     $source = Get-Content -Raw -Path $script
     $source | Should -Match '--bind "\$scratch_home" "\$real_home"'
     $source | Should -Match 'setenv GNUSTEP_HOME'
+    $source | Should -Match '--setenv TEMP "\$private_tmp" --setenv TMP "\$private_tmp"'
   }
 
   It "resolves enabled backend and artifact naming defaults" {

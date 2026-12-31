@@ -4,13 +4,13 @@ Collects the source code of the open-source libraries in a package.
 
 .DESCRIPTION
 Reads the provenance files of finished packages, downloads the exact source of
-each library's package and of the AppImage launcher, and writes it all to one archive to publish beside the
-release. SOURCES.md in the archive lists what is in it, and which libraries it
-has no source for.
+each library's package and of the AppImage launcher, and writes it all to one
+archive to publish beside the release. SOURCES.md in the archive lists what is
+in it, and which libraries it has no source for.
 
 Sources come from MSYS2 (Windows), Launchpad (Ubuntu), snapshot.debian.org
-(Debian) and GitHub (the launcher). They don't have what gnustep-cli-new builds itself: that toolchain's
-GNUstep libraries are listed as missing.
+(Debian) and GitHub (the launcher). They don't have what gnustep-cli-new builds
+itself: that toolchain's GNUstep libraries are listed as missing.
 
 .PARAMETER Provenance
 The <artifact>.provenance.json files. One archive can cover several packages.
@@ -107,7 +107,7 @@ try {
   foreach ($path in $Provenance) {
     $document = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
     if (-not $document.Contains("runtimeLibraries")) {
-      throw "$path has no runtimeLibraries. Build the package with gnustep-packager v0.1.30 or later."
+      throw "$path has no runtimeLibraries. Build the package with gnustep-packager v0.1.31 or later."
     }
     $artifact = [string]$document["artifact"]["name"]
     $artifacts.Add($artifact) | Out-Null

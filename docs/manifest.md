@@ -64,6 +64,11 @@ Important fields:
 - `stage.command`
 - `stage.outputRoot`
 
+The build and stage commands run in `workingDirectory`. `stage.outputRoot`,
+`payload.stageRoot` and the `outputs` paths are relative to the manifest's own
+folder instead. With the manifest in `packaging/`, write `../dist/stage`, not
+`dist/stage`, for a folder at the top of the repo.
+
 Current `shell.kind` values used by the reference fixtures:
 - `pwsh`
 - `bash`
