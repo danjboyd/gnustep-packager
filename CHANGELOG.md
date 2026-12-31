@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.28
+
+### Upgrading
+Change `@v0.1.27` to `@v0.1.28` in your `uses:` lines. No manifest has to
+change.
+
 ### Fixed
 - Windows packages now get the licence texts of the libraries that come from
   the GNUstep toolchain. Until now a DLL's package was only found if MSYS2 on
@@ -14,6 +20,14 @@
   notice covers, so that one notice can take several out of the missing-licence
   warning. `"libobjc"` or `"libobjc.so"` is enough for `libobjc.so.4.6`, there
   and in the notice's own name.
+
+### Known limits
+- MSYS2's packages of giflib, gmp, gnutls, libidn2, nettle and p11-kit have no
+  licence file, so the warning still names their DLLs. On Linux it still names
+  the GNUstep toolchain's own libraries.
+- MSYS2's GNUstep Base package has only the GPL's text, although the library is
+  under the LGPL. The LGPL's text comes with the GNUstep GUI package. If you
+  ship Base without GUI, stage Base's `COPYING.LIB` yourself.
 
 ## v0.1.27
 
