@@ -3452,7 +3452,9 @@ function Write-GpProvenanceDocument {
     # Files already described with Get-GpPayloadProvenanceFiles, for a
     # backend whose payload is gone (or changed) by the time the artifact is
     # final, such as the DMG's signed volume tree. PayloadRoot is then unused.
-    [object[]]$Files
+    [object[]]$Files,
+    # Copy-GpRuntimeLibraryLicenses' Libraries.
+    [object[]]$RuntimeLibraries = @()
   )
 
   $settings = Get-GpProvenanceSettings -Context $Context
@@ -3493,11 +3495,29 @@ function Write-GpProvenanceDocument {
     # outside the reusable workflow's default host setup.
     gnustepVersions = $(if (-not [string]::IsNullOrWhiteSpace($env:GP_GNUSTEP_CLI_ROOT)) { Get-GpGnustepToolchainVersions -Root $env:GP_GNUSTEP_CLI_ROOT } else { $null })
     files = @(if ($PSBoundParameters.ContainsKey("Files")) { $Files } else { Get-GpPayloadProvenanceFiles -PayloadRoot $PayloadRoot -LibraryPatterns $settings.Libraries -EntryPath $EntryPath })
+    # The Linux release the packages below are from, such as "ubuntu 24.04".
+    distribution = $(if ($IsLinux) { Get-GpLinuxDistributionName } else { $null })
+    runtimeLibraries = @($RuntimeLibraries)
   }
 
   $path = Get-GpArtifactSidecarPath -ArtifactPath $ArtifactPath -Suffix "provenance.json"
   $document | ConvertTo-Json -Depth 10 | Set-Content -Path $path -Encoding utf8
   return $path
+}
+
+function Get-GpLinuxDistributionName {
+  param(
+    [string]$Path = "/etc/os-release"
+  )
+
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    return $null
+  }
+  $values = @{}
+  foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+    if ($line -match '^(?<key>ID|VERSION_ID)="?(?<value>[^"]*)"?$') { $values[$Matches["key"]] = $Matches["value"] }
+  }
+  return ("{0} {1}" -f $values["ID"], $values["VERSION_ID"]).Trim()
 }
 
 function Get-GpArtifactSidecarPath {

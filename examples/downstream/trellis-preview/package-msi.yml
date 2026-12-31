@@ -6,7 +6,7 @@ on:
 jobs:
   package:
     # toolchain-variant needs v0.1.15 or later.
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.29
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.30
     with:
       manifest-path: packaging/package.manifest.json
       backend: msi

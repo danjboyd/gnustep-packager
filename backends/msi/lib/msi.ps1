@@ -1900,6 +1900,7 @@ function Prepare-GpMsiInstallTree {
     UpdateRuntimeConfigPath = $updateRuntimeConfigPath
     ThemeReportPath = $themeReportPath
     RuntimeNotices = @($noticeReport.Entries)
+    RuntimeLibraries = @($runtimeLicenses.Libraries)
     UnresolvedDependencies = [string[]]@($runtimeClosure.UnresolvedDependencies)
     IgnoredRuntimeDependencies = [string[]]@($runtimeClosure.IgnoredDependencies)
     RuntimeClosureAnalysis = $runtimeClosureAnalysis
@@ -2396,7 +2397,7 @@ function Invoke-GpMsiPackage {
     }
   }
   $metadataPath = Write-GpMsiArtifactMetadata -Context $Context -Config $config -WorkPaths $workPaths -WixTools $wixTools -InstallTree $installTree -Artifacts $artifacts -NoticeReport ([pscustomobject]@{ ReportPath = $installTree.NoticeReportPath; Entries = @($installTree.RuntimeNotices) }) -UpdateFeedPath $updateFeedPath -LogPath $LogPath
-  $provenancePath = Write-GpProvenanceDocument -Context $Context -Backend "msi" -ArtifactPath $artifacts.ArtifactPath -PayloadRoot $installTree.InstallRoot -EntryPath (Join-Path $installTree.InstallRoot (Get-GpLaunchContract -Context $Context).EntryRelativePath) -RelatedArtifactPaths @($artifacts.PortableArtifactPath)
+  $provenancePath = Write-GpProvenanceDocument -Context $Context -Backend "msi" -ArtifactPath $artifacts.ArtifactPath -PayloadRoot $installTree.InstallRoot -EntryPath (Join-Path $installTree.InstallRoot (Get-GpLaunchContract -Context $Context).EntryRelativePath) -RelatedArtifactPaths @($artifacts.PortableArtifactPath) -RuntimeLibraries @($installTree.RuntimeLibraries)
   if (-not [string]::IsNullOrWhiteSpace($provenancePath)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Wrote provenance sidecar: {0}" -f $provenancePath)
   }

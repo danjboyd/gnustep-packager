@@ -743,6 +743,12 @@ The sidecar records:
   libobjc2 versions it reports, the root-relative header directory, whether it
   was built from `source` or `packages`, and each source-built component's
   upstream commit. Otherwise it's null.
+- `distribution`: the build machine's Linux release, such as `ubuntu 24.04`.
+- `runtimeLibraries`: every bundled `.so` or DLL of an MSI or AppImage, with
+  its path, SHA-256, build ID, and the package and exact source package it is
+  from. `origin` is `installed` or `toolchain` (gnustep-cli-new's). The package
+  fields are null for a library that is no installed package's own file. A
+  toolchain library can carry patches its source package doesn't have.
 - `files`: the launch entry (`role: entry`) and each matching library
   (`role: library`), with its path relative to the AppDir, MSI install tree or
   DMG volume root, size, SHA-256 and, for an ELF file, its GNU build ID
