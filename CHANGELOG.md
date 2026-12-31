@@ -89,8 +89,8 @@ v0.1.30's provenance file doesn't name the launcher.
   and which from `workingDirectory`.
 
 ### Known limits
-- GNUstep's `gdnc` can keep running after an AppImage closes, which keeps the
-  file mounted. The next start uses the same `gdnc`.
+- GNUstep's `gdnc` stays for about 15 seconds after an AppImage closes, then
+  quits by itself. If the app starts again before that, it uses the same one.
 
 ## v0.1.30
 
