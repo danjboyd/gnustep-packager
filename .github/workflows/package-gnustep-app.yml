@@ -141,6 +141,12 @@ on:
         required: false
         type: string
         default: always
+      # Upload those three although upload-artifacts is false: a trial build
+      # that must not hand out its packages can still be checked.
+      upload-logs-only:
+        required: false
+        type: boolean
+        default: false
       # Days to keep those three artifacts. 0 uses artifact-retention-days.
       log-retention-days:
         required: false
@@ -992,18 +998,25 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Logs
-        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
+        if: ${{ always() && (inputs.upload-artifacts || inputs.upload-logs-only) && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
         # A full Actions storage quota must not fail a build that passed.
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-logs
-          path: ${{ steps.manifest.outputs.log_root }}
+          # Never the package, nor a copy of it that validation unpacked or mounted and couldn't remove.
+          path: |
+            ${{ steps.manifest.outputs.log_root }}
+            !${{ steps.manifest.outputs.log_root }}/**/appimage_extracted_*/**
+            !${{ steps.manifest.outputs.log_root }}/**/mount-*/**
+            !${{ steps.manifest.outputs.log_root }}/**/*.AppImage
+            !${{ steps.manifest.outputs.log_root }}/**/*.msi
+            !${{ steps.manifest.outputs.log_root }}/**/*.dmg
           retention-days: ${{ inputs.log-retention-days || inputs.artifact-retention-days }}
           if-no-files-found: warn
 
       - name: Upload gnustep-cli-new Diagnostics
-        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) && inputs.backend != 'dmg' }}
+        if: ${{ always() && (inputs.upload-artifacts || inputs.upload-logs-only) && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) && inputs.backend != 'dmg' }}
         # A full Actions storage quota must not fail a build that passed.
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -1014,12 +1027,19 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload Validation Output
-        if: ${{ always() && inputs.upload-artifacts && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
+        if: ${{ always() && (inputs.upload-artifacts || inputs.upload-logs-only) && inputs.upload-logs != 'never' && (inputs.upload-logs != 'failure' || failure() || cancelled()) }}
         # A full Actions storage quota must not fail a build that passed.
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact-name }}-validation
-          path: ${{ steps.manifest.outputs.validation_root }}
+          # Never the package, nor a copy of it that validation unpacked or mounted and couldn't remove.
+          path: |
+            ${{ steps.manifest.outputs.validation_root }}
+            !${{ steps.manifest.outputs.validation_root }}/**/appimage_extracted_*/**
+            !${{ steps.manifest.outputs.validation_root }}/**/mount-*/**
+            !${{ steps.manifest.outputs.validation_root }}/**/*.AppImage
+            !${{ steps.manifest.outputs.validation_root }}/**/*.msi
+            !${{ steps.manifest.outputs.validation_root }}/**/*.dmg
           retention-days: ${{ inputs.log-retention-days || inputs.artifact-retention-days }}
           if-no-files-found: warn

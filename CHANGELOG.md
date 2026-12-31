@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- Reusable workflow: `upload-logs-only: true` keeps the logs of a build whose
+  `upload-artifacts` is `false`. Such a build kept nothing before, and still
+  does by default.
+- The workflow's `-logs` and `-validation` artifacts never contain the package
+  or an unpacked copy of it.
+
 ### Fixed
 - The licence texts the packager supplies for gnutls and p11-kit are named
   after the releases MSYS2 ships now (3.8.14 and 0.26.6). The texts are the
