@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+- The provenance file lists every bundled library under `runtimeLibraries`,
+  with its hash and the exact source package it was built from, if known.
+
 ### Fixed
 - A build no longer waits forever when the download of `appimagetool`, WiX or
   an `msys2-package-urls` package stalls. An attempt ends when no data arrives

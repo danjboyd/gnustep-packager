@@ -47,7 +47,7 @@ Describe "Licence texts of runtime libraries" {
     # No package has these; the first is covered by a declared notice.
     New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/WinUITheme.dll") -Text "a theme"
     New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libown-1.dll") -Text "the app's own library"
-    New-GpLicenseTestPackage -Root $script:system -Name "clang-cairo" -Version "1.18.4-4" -Extra "%URL%`nhttps://cairographics.org/`n`n%LICENSE%`nspdx:LGPL-2.1-or-later OR MPL-1.1`n" -Files @("clang64/bin/libcairo-2.dll", "clang64/share/licenses/cairo/", "clang64/share/licenses/cairo/COPYING", "clang64/share/licenses/cairo/extra/COPYING")
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-cairo" -Version "1.18.4-4" -Extra "%BASE%`nmingw-w64-cairo`n`n%URL%`nhttps://cairographics.org/`n`n%LICENSE%`nspdx:LGPL-2.1-or-later OR MPL-1.1`n" -Files @("clang64/bin/libcairo-2.dll", "clang64/share/licenses/cairo/", "clang64/share/licenses/cairo/COPYING", "clang64/share/licenses/cairo/extra/COPYING")
     New-GpLicenseTestPackage -Root $script:system -Name "clang-gmp" -Version "6.3.0-2" -Extra "%URL%`n`n%LICENSE%`nLGPL3`nGPL`n" -Files @("clang64/bin/libgmp-10.dll", "clang64/share/doc/gmp/COPYING.LESSER", "clang64/share/doc/gmp/manual.txt")
     New-GpLicenseTestPackage -Root $script:system -Name "clang-silent" -Version "1-1" -Files @("clang64/bin/libsilent-1.dll")
     New-GpLicenseTestPackage -Root $script:system -Name "clang-zlib" -Version "1.4-4" -Files @("clang64/bin/zlib1.dll", "clang64/share/licenses/zlib/LICENSE")
@@ -70,6 +70,12 @@ Describe "Licence texts of runtime libraries" {
     Get-Content -Raw (Join-Path $licences "clang-zlib/LICENSE") | Should -Be "zlib terms"
     $result.Entries[2].Version | Should -BeNullOrEmpty
     $result.Entries[2].Source | Should -Match "zlib1.dll.*version 1.4-4, which may differ"
+    $sources = @{}
+    foreach ($library in $result.Libraries) { $sources[$library.path] = $library }
+    $sources.Count | Should -Be 6
+    $sources["runtime/bin/libcairo-2.dll"].sourcePackage | Should -Be "mingw-w64-cairo"
+    $sources["runtime/bin/libcairo-2.dll"].sourceVersion | Should -Be "1.18.4-4"
+    $sources["runtime/bin/zlib1.dll"].package | Should -BeNullOrEmpty -Because "the installed zlib is another build"
     @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp", "clang-zlib")
     $result.Missing | Should -Be @("libown-1.dll")
     $result.WithoutText | Should -Be @("libsilent-1.dll")
@@ -144,13 +150,19 @@ Describe "Licence texts of runtime libraries" {
       if ($FilePath -eq "dpkg") {
         return @("diversion by glx from: /usr/lib/libcairo.so.2.1", "libcairo2:amd64: $installed")
       }
-      return @("libcairo2:amd64|1.18.0-3|https://cairographics.org/")
+      return @("libcairo2:amd64|1.18.0-3+b1|https://cairographics.org/|cairo|1.18.0-3")
     }
 
     $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "linux" -DocumentationRoot $docs -CommonLicenseRoot $common
 
     @($result.Entries).Name | Should -Be @("libcairo2")
-    $result.Entries[0].Version | Should -Be "1.18.0-3"
+    $result.Entries[0].Version | Should -Be "1.18.0-3+b1"
+    $cairo, $base = @($result.Libraries)
+    $cairo.path | Should -Be "runtime/lib/libcairo.so.2.1"
+    $cairo.sha256 | Should -Be (Get-FileHash -LiteralPath $installed).Hash.ToLowerInvariant()
+    @($cairo.origin, $cairo.package, $cairo.version, $cairo.sourcePackage, $cairo.sourceVersion) | Should -Be @("installed", "libcairo2", "1.18.0-3+b1", "cairo", "1.18.0-3")
+    $base.path | Should -Be "runtime/lib/libgnustep-base.so.1.31"
+    $base.sourcePackage | Should -BeNullOrEmpty
     $licences = Join-Path $script:package "metadata/licenses/runtime"
     Get-Content -Raw (Join-Path $licences "libcairo2/copyright") | Should -Match "LGPL-2.1"
     @(Get-ChildItem -LiteralPath (Join-Path $licences "common-licenses")).Name | Should -Be @("LGPL-2.1")
@@ -168,7 +180,7 @@ Describe "Licence texts of runtime libraries" {
       if ($FilePath -eq "dpkg") {
         return @("gnustep-clang-libs-gui: $installed")
       }
-      return @("gnustep-clang-libs-gui|0.32.0-1|")
+      return @("gnustep-clang-libs-gui|0.32.0-1||gnustep-clang|0.32.0-1")
     }
 
     $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "linux" -DocumentationRoot (Join-Path $script:system "usr/share/doc")

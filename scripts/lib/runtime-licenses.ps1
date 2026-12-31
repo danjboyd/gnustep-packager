@@ -147,6 +147,9 @@ function Get-GpPacmanLibraryIndex {
       Version = [string]($description["VERSION"] | Select-Object -First 1)
       License = [string]::Join(", ", @($description["LICENSE"] | Where-Object { $_ } | ForEach-Object { $_ -replace "spdx:", "" }))
       Homepage = [string]($description["URL"] | Select-Object -First 1)
+      # MSYS2 builds several packages from one source, under the source's name.
+      SourcePackage = [string]($description["BASE"] | Select-Object -First 1)
+      SourceVersion = [string]($description["VERSION"] | Select-Object -First 1)
     }
   }
   return $index
@@ -185,7 +188,7 @@ function Find-GpMsys2LibraryOwner {
   return @($owners | Where-Object { $_.Files.Count -gt 0 }) + $owners | Select-Object -First 1
 }
 
-# Package -> version, licence and homepage, from dpkg.
+# Package -> version, licence, homepage and source package, from dpkg.
 function Get-GpInstalledPackageDetails {
   param(
     [Parameter(Mandatory = $true)]
@@ -194,13 +197,46 @@ function Get-GpInstalledPackageDetails {
 
   # dpkg doesn't record a licence name; the copyright file has it.
   $details = @{}
-  foreach ($line in @(Invoke-GpPackageQuery -FilePath "dpkg-query" -ArgumentList (@("-W", "-f", '${binary:Package}|${Version}|${Homepage}\n') + $Packages))) {
-    $fields = @($line -split "\|", 3)
-    if ($fields.Count -eq 3) {
-      $details[$fields[0]] = @{ Version = $fields[1]; License = $null; Homepage = $fields[2] }
+  foreach ($line in @(Invoke-GpPackageQuery -FilePath "dpkg-query" -ArgumentList (@("-W", "-f", '${binary:Package}|${Version}|${Homepage}|${source:Package}|${source:Version}\n') + $Packages))) {
+    $fields = @($line -split "\|", 5)
+    if ($fields.Count -eq 5) {
+      $details[$fields[0]] = @{ Version = $fields[1]; License = $null; Homepage = $fields[2]; SourcePackage = $fields[3]; SourceVersion = $fields[4] }
     }
   }
   return $details
+}
+
+# What the provenance file says about a library: enough to find the exact
+# source it was built from. A package that only has a file of the same name
+# isn't where the library came from, so it isn't named.
+function Get-GpRuntimeLibraryRecord {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$PackageRoot,
+    [Parameter(Mandatory = $true)]
+    [System.IO.FileInfo]$File,
+    [AllowNull()]
+    [psobject]$Owner,
+    [hashtable]$Details = @{}
+  )
+
+  $detail = $null
+  $isKnown = $null -ne $Owner -and $Owner.Origin -ne "name"
+  if ($isKnown) {
+    $detail = if ($null -ne $Owner.Detail) { $Owner.Detail } elseif ($Details.ContainsKey($Owner.Package)) { $Details[$Owner.Package] } else { $Details[($Owner.Package -replace ':.*$', '')] }
+  }
+  $buildId = Get-GpElfBuildId -Path $File.FullName
+  return [ordered]@{
+    path = [System.IO.Path]::GetRelativePath($PackageRoot, $File.FullName) -replace "\\", "/"
+    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $File.FullName).Hash.ToLowerInvariant()
+    buildId = $(if ([string]::IsNullOrWhiteSpace($buildId)) { $null } else { $buildId })
+    # "installed" on the build machine, or from the GNUstep "toolchain".
+    origin = $(if ($isKnown) { $Owner.Origin } else { $null })
+    package = $(if ($isKnown) { $Owner.Package -replace ':.*$', '' } else { $null })
+    version = $(if ($null -ne $detail) { $detail.Version } else { $null })
+    sourcePackage = $(if ($null -ne $detail -and $detail.SourcePackage) { $detail.SourcePackage } else { $null })
+    sourceVersion = $(if ($null -ne $detail -and $detail.SourcePackage) { $detail.SourceVersion } else { $null })
+  }
 }
 
 # "libobjc" for libobjc.so.4.6, "zlib1" for zlib1.dll.
@@ -225,8 +261,9 @@ function Select-GpUncoveredLibraryNames {
 
 # Copies the licence texts of the libraries in PackageRoot to
 # <LicenseDirectory>/runtime/<package>/. Returns the notice entries, the
-# libraries no package has (Missing), and those whose package has no
-# licence file (WithoutText).
+# libraries no package has (Missing), those whose package has no licence file
+# (WithoutText), and for the provenance file every library with the package it
+# is from (Libraries).
 function Copy-GpRuntimeLibraryLicenses {
   param(
     [Parameter(Mandatory = $true)]
@@ -249,7 +286,7 @@ function Copy-GpRuntimeLibraryLicenses {
   $libraries = @(Get-ChildItem -LiteralPath $PackageRoot -Recurse -File -Force |
     Where-Object { $_.Name -match $pattern -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
     Sort-Object -Property FullName)
-  $none = [pscustomobject]@{ Entries = @(); Missing = @(); WithoutText = @() }
+  $none = [pscustomobject]@{ Entries = @(); Missing = @(); WithoutText = @(); Libraries = @() }
   if ($libraries.Count -eq 0) {
     return $none
   }
@@ -285,6 +322,7 @@ function Copy-GpRuntimeLibraryLicenses {
   # Package -> its libraries here, and where its licence texts come from.
   $owned = [ordered]@{}
   $missing = [System.Collections.Generic.List[string]]::new()
+  $found = [System.Collections.Generic.List[psobject]]::new()
   foreach ($library in $libraries) {
     $owner = $null
     if ($Platform -eq "windows") {
@@ -297,6 +335,7 @@ function Copy-GpRuntimeLibraryLicenses {
         $owner = [pscustomobject]@{ Package = $same[0].Package; Origin = "installed"; Detail = $null; Files = @($copyright | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) }
       }
     }
+    $found.Add([pscustomobject]@{ File = $library; Owner = $owner }) | Out-Null
     if ($null -eq $owner) {
       $missing.Add($library.Name) | Out-Null
       continue
@@ -306,14 +345,16 @@ function Copy-GpRuntimeLibraryLicenses {
     }
     $owned[$owner.Package].Libraries.Add($library.Name) | Out-Null
   }
-  if ($owned.Count -eq 0) {
-    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared); WithoutText = @() }
-  }
 
   $details = @{}
-  if ($Platform -eq "linux") {
+  if ($Platform -eq "linux" -and $owned.Count -gt 0) {
     $details = Get-GpInstalledPackageDetails -Packages ([string[]]@($owned.Keys))
   }
+  $records = @($found | ForEach-Object { Get-GpRuntimeLibraryRecord -PackageRoot $PackageRoot -File $_.File -Owner $_.Owner -Details $details })
+  if ($owned.Count -eq 0) {
+    return [pscustomobject]@{ Entries = @(); Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared); WithoutText = @(); Libraries = $records }
+  }
+
   $runtimeRelative = $LicenseDirectory.Trim("/") + "/runtime"
   $entries = [System.Collections.Generic.List[psobject]]::new()
   $common = @{}
@@ -375,6 +416,7 @@ function Copy-GpRuntimeLibraryLicenses {
     Entries = @($entries.ToArray())
     Missing = [string[]]@(Select-GpUncoveredLibraryNames -Names $missing.ToArray() -Declared $declared)
     WithoutText = [string[]]@(Select-GpUncoveredLibraryNames -Names $withoutText.ToArray() -Declared $declared)
+    Libraries = $records
   }
 }
 

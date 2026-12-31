@@ -2430,6 +2430,7 @@ function Prepare-GpAppDir {
     UpdateRuntimeConfigPath = $updateRuntimeConfigPath
     ThemeReportPath = $themeReportPath
     RuntimeNotices = @($noticeReport.Entries)
+    RuntimeLibraries = @($runtimeLicenses.Libraries)
   }
 }
 
@@ -2831,7 +2832,7 @@ function Invoke-GpAppImagePackage {
     }
   }
   $metadataPath = Write-GpAppImageArtifactMetadata -Context $Context -Config $config -WorkPaths $workPaths -AppDir $appDir -Artifacts $artifacts -ToolPath $toolPath -UpdateFeedPath $updateFeedPath -LogPath $LogPath
-  $provenancePath = Write-GpProvenanceDocument -Context $Context -Backend "appimage" -ArtifactPath $artifacts.ArtifactPath -PayloadRoot $appDir.AppDirRoot -EntryPath (Join-Path (Join-Path $appDir.AppDirRoot "usr") $launch.EntryRelativePath)
+  $provenancePath = Write-GpProvenanceDocument -Context $Context -Backend "appimage" -ArtifactPath $artifacts.ArtifactPath -PayloadRoot $appDir.AppDirRoot -EntryPath (Join-Path (Join-Path $appDir.AppDirRoot "usr") $launch.EntryRelativePath) -RuntimeLibraries @($appDir.RuntimeLibraries)
   if (-not [string]::IsNullOrWhiteSpace($provenancePath)) {
     Write-GpAppImageLogLine -LogPath $LogPath -Message ("Wrote provenance sidecar: {0}" -f $provenancePath)
   }
