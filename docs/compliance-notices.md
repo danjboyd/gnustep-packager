@@ -81,3 +81,21 @@ to the source, and that stays with you. The DMG backend doesn't do this.
 - Keep notice entries aligned with the actual bundled runtime contents.
 - Prefer stable relative paths under `metadata/licenses/` so downstream review
   stays predictable across backends.
+
+## A Source Archive Beside A Public Release
+
+The LGPL and GPL ask you to offer the exact source of the libraries you ship,
+from the same place as the package. `scripts/collect-sources.ps1` collects it
+from the `runtimeLibraries` in the packages' provenance files:
+
+```powershell
+./scripts/collect-sources.ps1 -Provenance dist/MyApp-1.2.3-x86_64.provenance.json, dist/MyApp-1.2.3-win64.provenance.json -OutputPath dist/MyApp-1.2.3-sources.tar
+```
+
+It downloads the source packages from MSYS2, Launchpad or snapshot.debian.org
+and stops if any is missing, with a list. With `-AllowMissing` it writes the
+archive anyway, and `SOURCES.md` inside names what isn't there. Add that
+yourself. For now that includes the GNUstep libraries of a gnustep-cli-new
+toolchain, and any library you build yourself and don't own.
+
+A package that never leaves your organization doesn't need this.

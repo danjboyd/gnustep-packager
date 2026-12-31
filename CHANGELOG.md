@@ -5,6 +5,9 @@
 ### Added
 - The provenance file lists every bundled library under `runtimeLibraries`,
   with its hash and the exact source package it was built from, if known.
+- `scripts/collect-sources.ps1` puts the source code of a release's bundled
+  libraries in one archive to publish beside it. See
+  `docs/compliance-notices.md`.
 
 ### Fixed
 - A build no longer waits forever when the download of `appimagetool`, WiX or
