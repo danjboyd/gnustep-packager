@@ -64,6 +64,11 @@ Important fields:
 - `stage.command`
 - `stage.outputRoot`
 
+The build and stage commands run in `workingDirectory`. `stage.outputRoot`,
+`payload.stageRoot` and the `outputs` paths are relative to the manifest's own
+folder instead. With the manifest in `packaging/`, write `../dist/stage`, not
+`dist/stage`, for a folder at the top of the repo.
+
 Current `shell.kind` values used by the reference fixtures:
 - `pwsh`
 - `bash`
@@ -749,6 +754,8 @@ The sidecar records:
   from. `origin` is `installed` or `toolchain` (gnustep-cli-new's). The package
   fields are null for a library that is no installed package's own file. A
   toolchain library can carry patches its source package doesn't have.
+- `launcherCommit`: the commit of AppImage's `type2-runtime` that an AppImage's
+  launcher says it was built from, or null.
 - `files`: the launch entry (`role: entry`) and each matching library
   (`role: library`), with its path relative to the AppDir, MSI install tree or
   DMG volume root, size, SHA-256 and, for an ELF file, its GNU build ID

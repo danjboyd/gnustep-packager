@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## v0.1.31
+
+### Upgrading
+Change `@v0.1.30` to `@v0.1.31` in your `uses:` lines. No manifest has to
+change. To make a source archive of an AppImage, build it with this version:
+v0.1.30's provenance file doesn't name the launcher.
+
+### Fixed
+- `collect-sources.ps1` collects the source of the AppImage launcher and of the
+  libfuse and squashfuse in it. v0.1.30 left them out and didn't list them as
+  missing. The provenance file has the launcher's commit as `launcherCommit`.
+- `scripts/run-gui-isolated.sh` gives the program its own temporary directory.
+  It could reach the user's running GNUstep services before, the clipboard
+  included.
+
+### Documentation
+- `docs/manifest.md` says which manifest paths start from the manifest's folder
+  and which from `workingDirectory`.
+
+### Known limits
+- GNUstep's `gdnc` can keep running after an AppImage closes, which keeps the
+  file mounted. The next start uses the same `gdnc`.
+
 ## v0.1.30
 
 ### Upgrading

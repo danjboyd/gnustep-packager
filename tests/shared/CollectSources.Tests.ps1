@@ -35,9 +35,9 @@ Describe "Collecting the source of bundled libraries" {
     }
 
     function New-GpTestProvenance {
-      param([string]$Name, [string]$Backend, [string]$Distribution, [object[]]$Libraries)
+      param([string]$Name, [string]$Backend, [string]$Distribution, [object[]]$Libraries = @(), [string]$Launcher = "abc1234")
       $path = Join-Path $script:root "$Name.provenance.json"
-      @{ backend = $Backend; distribution = $Distribution; artifact = @{ name = $Name }; runtimeLibraries = @($Libraries) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $path
+      @{ backend = $Backend; distribution = $Distribution; artifact = @{ name = $Name }; runtimeLibraries = @($Libraries); launcherCommit = $Launcher } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $path
       return $path
     }
 
@@ -54,7 +54,7 @@ Describe "Collecting the source of bundled libraries" {
 
     function Invoke-GpTestCollect {
       param([string[]]$Provenance, [switch]$AllowMissing)
-      & $script:collect -Provenance $Provenance -OutputPath $script:archive -AllowMissing:$AllowMissing -Msys2SourceUrl "$($script:site)/msys2" -LaunchpadUrl "$($script:site)/lp" -DebianSnapshotUrl "$($script:site)/debian" 3>$null 6>$null
+      & $script:collect -Provenance $Provenance -OutputPath $script:archive -AllowMissing:$AllowMissing -Msys2SourceUrl "$($script:site)/msys2" -LaunchpadUrl "$($script:site)/lp" -DebianSnapshotUrl "$($script:site)/debian" -LauncherUrl "$($script:site)/launcher" 3>$null 6>$null
     }
   }
 
@@ -68,6 +68,11 @@ Describe "Collecting the source of bundled libraries" {
     Ensure-GpDirectory -Path $script:root | Out-Null
     $script:archive = Join-Path $script:root "App-1.0-sources.tar"
     $script:answers.Clear()
+    # The AppImage launcher: its source, and its build script's one download.
+    $script:fuseHash = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes("fuse"))).ToLowerInvariant()
+    $script:answers["/launcher/archive/abc1234.tar.gz"] = "launcher"
+    $script:answers["/launcher/raw/abc1234/scripts/common/install-dependencies.sh"] = "cd x`nwget `"$($script:site)/files/fuse-3.tar.xz`"`necho `"$($script:fuseHash)  fuse-3.tar.xz`" | sha256sum -c -`n"
+    $script:answers["/files/fuse-3.tar.xz"] = "fuse"
   }
 
   AfterEach {
@@ -98,6 +103,23 @@ Describe "Collecting the source of bundled libraries" {
     $report = Get-Content -Raw (Join-Path $tree "SOURCES.md")
     $report | Should -Match "mingw-w64-cairo 1\.18\.6-2 \(msys2\): libcairo-2\.dll, libcairo-gobject-2\.dll"
     $report | Should -Not -Match "Not in this archive"
+    Get-Content -Raw (Join-Path $tree "appimage/type2-runtime-abc1234/type2-runtime-abc1234.tar.gz") | Should -Be "launcher"
+    Get-Content -Raw (Join-Path $tree "appimage/type2-runtime-abc1234/fuse-3.tar.xz") | Should -Be "fuse"
+    $report | Should -Match "type2-runtime abc1234 \(appimage\): AppImage launcher"
+  }
+
+  It "never leaves out an AppImage's launcher without saying so" {
+    $unknown = New-GpTestProvenance -Name "Old.AppImage" -Backend "appimage" -Distribution "debian 13" -Launcher ""
+    { Invoke-GpTestCollect -Provenance $unknown } | Should -Throw "*launcher at the start of Old.AppImage*"
+
+    $known = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "debian 13"
+    $script:answers["/files/fuse-3.tar.xz"] = "changed"
+    { Invoke-GpTestCollect -Provenance $known } | Should -Throw "*AppImage launcher*fuse-3.tar.xz doesn't match its hash*"
+
+    # One download the script can't read must not pass as none.
+    $script:answers["/files/fuse-3.tar.xz"] = "fuse"
+    $script:answers["/launcher/raw/abc1234/scripts/common/install-dependencies.sh"] += "curl -O https://example.org/other.tar`n"
+    { Invoke-GpTestCollect -Provenance $known } | Should -Throw "*AppImage launcher*unknown way*"
   }
 
   It "stops when a source is missing, and names it" {

@@ -7,6 +7,10 @@
 # passwd database, so an app given only a private HOME still reads and rewrites
 # the real ~/GNUstep/Defaults. The bind covers that path itself.
 #
+# GNUstep apps find gdnc and the pasteboard server through their temporary
+# directory, so without one of its own the program would use the user's
+# clipboard.
+#
 # Usage: run-gui-isolated.sh [--seconds N] [--screenshot PATH] [--home DIR] -- PROGRAM [ARGS...]
 # PROGRAM and PATH must be outside the home directory, which the bind hides.
 # Exit status: the program's, or 0 if it was still running after N seconds.
@@ -67,8 +71,10 @@ case "$scratch_home/" in
     exit 64
     ;;
 esac
-trap '[ -z "$remove_home" ] || rm -rf "$scratch_home"' EXIT
+private_tmp=""
+trap '[ -z "$remove_home" ] || rm -rf "$scratch_home"; [ -z "$private_tmp" ] || rm -rf "$private_tmp"' EXIT
 chmod 700 "$scratch_home"
+private_tmp=$(mktemp -d /tmp/gp-gui.XXXXXX)
 
 # Inside the sandbox: AppImages can't mount with FUSE there, so they extract.
 inner='
@@ -97,6 +103,7 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u XAUTHORITY -u DBUS_SESSION_BUS_ADDRESS \
     --unshare-pid --proc /proc --die-with-parent \
     --setenv HOME "$real_home" \
     --setenv GNUSTEP_HOME "$real_home" \
+    --setenv TEMP "$private_tmp" --setenv TMP "$private_tmp" --setenv TMPDIR "$private_tmp" \
     --setenv APPIMAGE_EXTRACT_AND_RUN 1 \
     -- dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
       bash -c "$inner" isolated "$seconds" "$screenshot" "$program" "$@"

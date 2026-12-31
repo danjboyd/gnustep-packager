@@ -92,6 +92,12 @@ from the `runtimeLibraries` in the packages' provenance files:
 ./scripts/collect-sources.ps1 -Provenance dist/MyApp-1.2.3-x86_64.provenance.json, dist/MyApp-1.2.3-win64.provenance.json -OutputPath dist/MyApp-1.2.3-sources.tar
 ```
 
+An AppImage starts with a small launcher from AppImage's `type2-runtime`
+project, with libfuse (LGPL) and squashfuse built in. The script collects the
+source of those three too. The launcher also contains musl, zstd, zlib and
+mimalloc from Alpine Linux, whose licences don't ask for source; its
+`scripts/docker/Dockerfile` names the Alpine release.
+
 It downloads the source packages from MSYS2, Launchpad or snapshot.debian.org
 and stops if any is missing, with a list. With `-AllowMissing` it writes the
 archive anyway, and `SOURCES.md` inside names what isn't there. Add that
