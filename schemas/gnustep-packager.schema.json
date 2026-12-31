@@ -883,6 +883,14 @@
               "stageRelativePath": {
                 "type": "string",
                 "minLength": 1
+              },
+              "libraries": {
+                "type": "array",
+                "description": "The packaged libraries this notice covers, such as \"libdispatch.so\". They're left out of the warning about libraries without a licence text.",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             }
           }

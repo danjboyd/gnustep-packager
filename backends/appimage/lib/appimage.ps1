@@ -1156,7 +1156,7 @@ function Ensure-GpAppImageTool {
   Ensure-GpDirectory -Path $Config.AppImageToolRoot | Out-Null
   Ensure-GpDirectory -Path $WorkPaths.DownloadRoot | Out-Null
   $downloadPath = Join-Path $WorkPaths.DownloadRoot $Config.AppImageToolFileName
-  Invoke-WebRequest -Uri $Config.AppImageToolDownloadUrl -OutFile $downloadPath
+  Save-GpDownload -Uri $Config.AppImageToolDownloadUrl -Path $downloadPath
   Copy-Item -Force $downloadPath $toolPath
   Set-GpUnixExecutable -Path $toolPath
   return $toolPath
@@ -1449,6 +1449,7 @@ function Get-GpAppImageRuntimeNoticeEntries {
       Homepage = $(if ($entry.ContainsKey("homepage")) { [string]$entry["homepage"] } else { $null })
       StageRelativePath = $stageRelativePath
       InstalledPath = $installedPath
+      Libraries = [string[]]@(if ($entry.ContainsKey("libraries")) { $entry["libraries"] })
     }) | Out-Null
   }
 
@@ -2395,7 +2396,15 @@ function Prepare-GpAppDir {
     Write-Warning $fontGap
   }
   $appRunPath = Write-GpAppImageAppRun -Context $Context -Config $Config -AppDirRoot $WorkPaths.AppDirRoot -LogPath $LogPath
-  $noticeReport = Write-GpAppImageNoticeReport -Context $Context -Config $Config -AppDirRoot $WorkPaths.AppDirRoot -LogPath $LogPath -AdditionalEntries $fontNotices
+  $metadataRelative = ($Config.MetadataRootRelative -replace "\\", "/").Trim("/")
+  $runtimeLicenses = Copy-GpRuntimeLibraryLicenses -PackageRoot (Join-Path $WorkPaths.AppDirRoot "usr") -Platform "linux" -DeclaredEntries @(Get-GpAppImageRuntimeNoticeEntries -Context $Context -AppDirRoot $WorkPaths.AppDirRoot) -LicenseDirectory $(if ([string]::IsNullOrWhiteSpace($metadataRelative) -or $metadataRelative -eq ".") { "licenses" } else { "$metadataRelative/licenses" })
+  Write-GpAppImageLogLine -LogPath $LogPath -Message ("Copied the licence texts of {0} runtime package(s)." -f @($runtimeLicenses.Entries).Count)
+  $licenseWarning = Get-GpMissingLicenseWarning -Missing $runtimeLicenses.Missing -WithoutText $runtimeLicenses.WithoutText
+  if ($null -ne $licenseWarning) {
+    Write-GpAppImageLogLine -LogPath $LogPath -Message ("WARNING: " + $licenseWarning)
+    Write-Warning $licenseWarning -WarningAction Continue
+  }
+  $noticeReport = Write-GpAppImageNoticeReport -Context $Context -Config $Config -AppDirRoot $WorkPaths.AppDirRoot -LogPath $LogPath -AdditionalEntries (@($fontNotices) + @($runtimeLicenses.Entries))
   $metadataRoot = Ensure-GpDirectory -Path (Join-Path (Join-Path $WorkPaths.AppDirRoot "usr") ($Config.MetadataRootRelative -replace "/", [System.IO.Path]::DirectorySeparatorChar))
   $updateRuntimeConfigPath = Write-GpUpdateRuntimeConfig -Context $Context -Backend "appimage" -MetadataRoot $metadataRoot
   if (-not [string]::IsNullOrWhiteSpace($updateRuntimeConfigPath)) {

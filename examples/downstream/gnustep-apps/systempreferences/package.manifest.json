@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/danjboyd/gnustep-packager/v0.1.26/schemas/gnustep-packager.schema.json",
+  "$schema": "https://raw.githubusercontent.com/danjboyd/gnustep-packager/v0.1.28/schemas/gnustep-packager.schema.json",
   "schemaVersion": 1,
   "profiles": [
     "gnustep-gui"

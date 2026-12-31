@@ -13,10 +13,68 @@
   says so and stays open. If you ship your own helper, it must now copy the
   plan's `execution.owner` to `apply.owner` in the state, or the app won't
   install the update.
+- A build no longer waits forever when the download of `appimagetool`, WiX or
+  an `msys2-package-urls` package stalls. An attempt ends when no data arrives
+  for 60 seconds, and there are three. The error names the URL.
 
 ### Changed
 - Updater: copies that build `GPUpdaterCore` without its `Makefile` need to add
   `Source/GPUpdaterPrivateFile.m`.
+
+## v0.1.28
+
+### Upgrading
+Change `@v0.1.27` to `@v0.1.28` in your `uses:` lines. No manifest has to
+change.
+
+### Fixed
+- Windows packages now get the licence texts of the libraries that come from
+  the GNUstep toolchain. Until now a DLL's package was only found if MSYS2 on
+  the build machine had it installed too, so an app that takes its whole
+  runtime from the toolchain got no texts at all.
+- ICU's licence text is found.
+
+### Added
+- `libraries` on a `compliance.runtimeNotices` entry lists the libraries the
+  notice covers, so that one notice can take several out of the missing-licence
+  warning. `"libobjc"` or `"libobjc.so"` is enough for `libobjc.so.4.6`, there
+  and in the notice's own name.
+
+### Known limits
+- MSYS2's packages of giflib, gmp, gnutls, libidn2, libxslt, nettle and
+  p11-kit have no licence file, so the warning still names their DLLs. On Linux it still names
+  the GNUstep toolchain's own libraries.
+- MSYS2's GNUstep Base package has only the GPL's text, although the library is
+  under the LGPL. The LGPL's text comes with the GNUstep GUI package. If you
+  ship Base without GUI, stage Base's `COPYING.LIB` yourself.
+
+## v0.1.27
+
+### Upgrading
+Change `@v0.1.26` to `@v0.1.27` in your `uses:` lines. No manifest has to
+change. Your packages get larger by the licence texts, and the build may warn
+about libraries that have none.
+
+### Added
+- MSI and AppImage packages now carry the licence texts of the third-party
+  runtime libraries in them, taken from the MSYS2, Debian or Ubuntu package or
+  the GNUstep toolchain that each library came from. `THIRD-PARTY-NOTICES.txt`
+  lists those packages. See `docs/compliance-notices.md`.
+- A warning names each library without a licence text, and says whether no
+  installed package was found or the package has no licence file.
+
+### Known limits
+Read the warning in your own build. For each library it names, stage the
+licence file and list it in `compliance.runtimeNotices`. In a trial with one
+app these had no text:
+
+- **Linux:** `libBlocksRuntime.so`, `libdispatch.so`, `libgnustep-base.so`,
+  `libgnustep-gui.so` and `libobjc.so`, from the GNUstep toolchain.
+- **Windows:** `gnustep-base-1_31.dll`, `gnustep-gui-0.dll`,
+  `libBlocksRuntime.dll`, `libdispatch.dll`, `libcrypto-3-x64.dll`,
+  `libssl-3-x64.dll`, `libgif-7.dll`, `libgmp-10.dll`, `libgnutls-30.dll`,
+  `libhogweed-7.dll`, `libnettle-9.dll`, `libicudt78.dll`, `libicuin78.dll`,
+  `libicuuc78.dll`, `libidn2-0.dll` and `libp11-kit-0.dll`.
 
 ## v0.1.26
 
