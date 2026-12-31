@@ -295,10 +295,12 @@ static NSError *GPApplyOutcomeError(NSInteger code, NSString *message) {
     NSDictionary *execution = GPApplyOutcomeDictionaryValue([plan objectForKey:@"execution"]);
     NSDictionary *apply = GPApplyOutcomeDictionaryValue([state objectForKey:@"apply"]);
     scriptPath = GPApplyOutcomeStringValue([apply objectForKey:@"script"]);
-    if (![self isOwnerRecordForCurrentProcess:[execution objectForKey:@"owner"]] ||
-        ![self isOwnerRecordForCurrentProcess:[apply objectForKey:@"owner"]]) {
+    // A missing file is nobody's: that update is gone.
+    BOOL otherPlan = plan != nil && ![self isOwnerRecordForCurrentProcess:[execution objectForKey:@"owner"]];
+    BOOL otherState = state != nil && ![self isOwnerRecordForCurrentProcess:[apply objectForKey:@"owner"]];
+    if (otherPlan || otherState) {
       problem = GPApplyOutcomeError(3, @"Another window has started an update since this one was prepared. Check for updates again.");
-    } else if (![GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"] ||
+    } else if (plan == nil || ![GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"] ||
                ([backend isEqualToString:@"appimage"] &&
                 ([scriptPath length] == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:scriptPath]))) {
       problem = GPApplyOutcomeError(4, @"The prepared update is no longer there. Check for updates again.");

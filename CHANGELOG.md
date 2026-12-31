@@ -7,6 +7,12 @@
   libraries, libobjc2 and libdispatch when they are MSYS2's own unchanged
   builds. It listed them all as missing before. Build the package with this
   version first: its provenance file records this as `msys2Build`.
+- On Windows, `gp-update-helper` reads `--plan` and `--state-file` paths with
+  non-ASCII letters. It exited with its usage line before, so an update could
+  not start for a user whose temporary folder's path has such a letter, as
+  under `C:\Users\José`.
+- When a prepared update's files are gone, the updater says so. It blamed
+  another window before.
 
 ## v0.1.31
 

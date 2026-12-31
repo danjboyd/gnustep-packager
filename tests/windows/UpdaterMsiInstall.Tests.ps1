@@ -82,7 +82,8 @@ Describe "Updating an installed MSI" {
     $script:sample = Join-Path $script:root "sample"
     $script:manifestPath = Join-Path $script:sample "package.manifest.json"
     $script:pipeline = Join-Path $script:repoRoot "scripts\run-packaging-pipeline.ps1"
-    $script:updates = Join-Path $script:root "updates"
+    # A non-ASCII folder, as some user names give: msiexec and cmd.exe use it too.
+    $script:updates = Join-Path $script:root ("Jos" + [char]0x00E9)
     $script:template = Join-Path $script:root "plan-template.json"
     $versionFile = Join-Path $env:LOCALAPPDATA "GpUpdate$id\app\SampleGNUstepApp.app\Resources\update-version.txt"
     $codes = @()

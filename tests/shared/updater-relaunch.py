@@ -157,6 +157,17 @@ class Relaunch(unittest.TestCase):
             a=self.window(plan,work,current,'of A')
             for script in work.glob('downloads/*/apply-appimage.sh'): script.unlink()
             self.assertIn('refused: The prepared update is no longer there',self.restart(a))
+    def test_missing_state_is_refused(self):
+        with tempfile.TemporaryDirectory(prefix='gp-gone-') as d:
+            plan,work,current=self.make_plan(Path(d))
+            a=self.window(plan,work,current,'of A'); (work/'update-state.json').unlink()
+            self.assertIn('refused: The prepared update is no longer there',self.restart(a))
+    def test_another_window_without_a_state_yet_is_refused(self):
+        with tempfile.TemporaryDirectory(prefix='gp-early-') as d:
+            plan,work,current=self.make_plan(Path(d))
+            a=self.window(plan,work,current,'of A'); self.window(plan,work,current,'of B')
+            (work/'update-state.json').unlink()
+            self.assertIn('refused: Another window',self.restart(a))
     def test_next_launch_clears_the_arguments_whatever_the_status(self):
         for status in ('failed','downloading','preparing','manualActionRequired','readyToApply',None):
             with self.subTest(status=status), tempfile.TemporaryDirectory(prefix='gp-clear-') as d:
