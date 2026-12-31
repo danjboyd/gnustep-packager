@@ -1940,7 +1940,7 @@ function Ensure-GpWixTools {
   Ensure-GpDirectory -Path $Config.WixToolRoot | Out-Null
   Ensure-GpDirectory -Path $WorkPaths.DownloadRoot | Out-Null
   $zipPath = Join-Path $WorkPaths.DownloadRoot ("wix-{0}.zip" -f $Config.WixVersion)
-  Invoke-WebRequest -Uri $Config.WixDownloadUrl -OutFile $zipPath
+  Save-GpDownload -Uri $Config.WixDownloadUrl -Path $zipPath
   Expand-Archive -Path $zipPath -DestinationPath $Config.WixToolRoot -Force
 
   $heat = Resolve-Tool -toolName "heat.exe"
