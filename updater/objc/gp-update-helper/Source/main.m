@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "GPUpdater.h"
+#import "GPUpdaterPrivateFile.h"
 #import "GPUpdaterDownload.h"
 #import "monocypher/monocypher-ed25519.h"
 
@@ -551,12 +552,13 @@ static NSString *GPHelperShellQuote(NSString *value) {
 // minutes, when quitting was cancelled), then either swaps the downloaded
 // AppImage in (appimage-replace) or has appimageupdatetool overwrite the
 // current one (appimage-update), and starts the AppImage at its path again.
-static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
-                                                  NSString *mode,
+static NSString *GPHelperWriteAppImageApplyScript(NSString *mode,
                                                   NSString *currentAppImagePath,
                                                   NSString *downloadedPath,
                                                   NSString *toolPath,
-                                                  NSString *statePath) {
+                                                  NSString *statePath,
+                                                  NSArray *relaunchArguments) {
+  if (!GPUpdaterRelaunchArgumentsAreValid(relaunchArguments)) return nil;
   NSMutableString *script = [NSMutableString string];
   [script appendString:@"#!/bin/sh\n"
     "# Written by gp-update-helper; run as: sh apply-appimage.sh <app pid>\n"
@@ -566,12 +568,16 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
   [script appendFormat:@"tool=%@\n", GPHelperShellQuote(toolPath != nil ? toolPath : @"")];
   [script appendFormat:@"state=%@\n", GPHelperShellQuote(statePath)];
   [script appendFormat:@"mode=%@\n", GPHelperShellQuote(mode)];
+  [script appendString:@"pid=\"$1\"\nset --"];
+  for (NSString *argument in relaunchArguments) {
+    [script appendFormat:@" %@", GPHelperShellQuote(argument)];
+  }
+  [script appendString:@"\n"];
   [script appendString:
     @"exec >>\"${state%/*}/apply-appimage.log\" 2>&1\n"
     "state() {\n"
     "  printf '{\"formatVersion\": 1, \"status\": \"%s\", \"message\": \"%s\"}\\n' \"$1\" \"$2\" >\"$state.tmp\" && mv \"$state.tmp\" \"$state\"\n"
     "}\n"
-    "pid=\"$1\"\n"
     "waited=0\n"
     "while [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; do\n"
     "  if [ \"$waited\" -ge 240 ]; then\n"
@@ -612,12 +618,13 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *workingRoot,
     "  rm -f \"$backup\" \"$downloaded\"\n"
     "fi\n"
     "state completed 'The AppImage update was applied.'\n"
-    "nohup \"$current\" >/dev/null 2>&1 </dev/null &\n"
+    "nohup \"$current\" \"$@\" >/dev/null 2>&1 </dev/null &\n"
     "exit 0\n"];
 
-  NSString *scriptPath = [workingRoot stringByAppendingPathComponent:@"apply-appimage.sh"];
-  [[NSFileManager defaultManager] createDirectoryAtPath:workingRoot withIntermediateDirectories:YES attributes:nil error:NULL];
-  if (![[script dataUsingEncoding:NSUTF8StringEncoding] writeToFile:scriptPath atomically:YES]) {
+  // Beside the download, in this run's own folder: another window's update
+  // must not replace it.
+  NSString *scriptPath = [[downloadedPath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"apply-appimage.sh"];
+  if (!GPUpdaterWritePrivateData([script dataUsingEncoding:NSUTF8StringEncoding], scriptPath)) {
     return nil;
   }
   return scriptPath;
@@ -693,7 +700,7 @@ static NSString *GPHelperWriteMSIApplyScript(NSString *statePath,
     "exit /b 1\r\n"];
 
   NSString *scriptPath = [[statePath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"apply-msi.cmd"];
-  if (![[script dataUsingEncoding:NSUTF8StringEncoding] writeToFile:scriptPath atomically:YES]) {
+  if (!GPUpdaterWritePrivateData([script dataUsingEncoding:NSUTF8StringEncoding], scriptPath)) {
     return nil;
   }
   return scriptPath;
@@ -808,6 +815,12 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   NSString *workingRoot = GPHelperStringValue([execution objectForKey:@"workingRoot"]);
   NSString *currentAppImagePath = GPHelperStringValue([linuxInfo objectForKey:@"currentAppImagePath"]);
   NSString *payloadSuffix = GPHelperPayloadSuffix(backend);
+  NSDictionary *owner = GPHelperDictionaryValue([execution objectForKey:@"owner"]);
+  NSArray *relaunchArguments = [execution objectForKey:@"relaunchArguments"] ?: [NSArray array];
+  if (!GPUpdaterRelaunchArgumentsAreValid(relaunchArguments)) {
+    GPHelperUpdateState(statePath, GPHelperStatusFailed, @"Invalid relaunch arguments.", nil, nil, nil, nil);
+    return 1;
+  }
 
   GPHelperUpdateState(statePath, GPHelperStatusPreparing, @"Preparing update...", nil, nil, nil, nil);
 
@@ -949,20 +962,26 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
       currentAppImagePath, @"currentAppImagePath",
       nil
     ];
-#if !defined(_WIN32)
-    NSString *scriptPath = GPHelperWriteAppImageApplyScript(workingRoot, @"appimage-replace", currentAppImagePath, downloadedPath, nil, statePath);
-    if ([scriptPath length] > 0) {
-      [apply setObject:scriptPath forKey:@"script"];
+    // So the app can tell its own prepared update from another window's.
+    if (owner != nil) {
+      [apply setObject:owner forKey:@"owner"];
     }
+#if !defined(_WIN32)
+    NSString *scriptPath = GPHelperWriteAppImageApplyScript(@"appimage-replace", currentAppImagePath, downloadedPath, nil, statePath, relaunchArguments);
+    if ([scriptPath length] == 0) {
+      GPHelperUpdateState(statePath, GPHelperStatusFailed, @"The update apply script could not be written.", nil, nil, nil, nil);
+      return 1;
+    }
+    [apply setObject:scriptPath forKey:@"script"];
 #endif
     GPHelperUpdateState(statePath, GPHelperStatusReadyToApply, @"Restart to finish applying the new AppImage.", nil, apply, downloadedPath, nil);
     return 0;
   }
 
-  NSDictionary *apply = [NSDictionary dictionaryWithObjectsAndKeys:
-    @"msi-install", @"mode",
-    nil
-  ];
+  NSMutableDictionary *apply = [NSMutableDictionary dictionaryWithObject:@"msi-install" forKey:@"mode"];
+  if (owner != nil) {
+    [apply setObject:owner forKey:@"owner"];
+  }
   GPHelperUpdateState(statePath, GPHelperStatusReadyToApply, @"Restart to launch the MSI installer.", nil, apply, downloadedPath, nil);
   return 0;
 }

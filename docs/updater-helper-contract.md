@@ -57,6 +57,14 @@ Example document:
 }
 ```
 
+`execution.owner` identifies the app process that prepares the update. The
+helper copies it to `apply.owner` in the state, and the app installs only an
+update that is its own.
+
+`execution.relaunchArguments` is optional: an array of strings the app is
+restarted with, used for AppImages only. The helper refuses a list that isn't
+valid (see `updater-consumer-guide.md` for the limits).
+
 Reference fixture:
 
 - `updater/contracts/helper-plan.example.json`

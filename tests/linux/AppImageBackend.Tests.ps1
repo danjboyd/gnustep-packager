@@ -454,6 +454,48 @@ Describe "AppImage backend" {
       }
     }
 
+    It "tells the updater how many launch arguments AppRun added" {
+      $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-appimage-arguments-" + [guid]::NewGuid().ToString("N"))
+      try {
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+        foreach ($case in @(
+          @{ Name = "two"; Arguments = @("--packaged", "two words"); Expected = @("count=2", "arg=[--packaged]", "arg=[two words]", "arg=[--user]") }
+          @{ Name = "none"; Arguments = @(); Expected = @("count=unset", "arg=[--user]") }
+        )) {
+          $script:launchArguments = $case.Arguments
+          $manifestPath = New-GpSiblingManifest -Customize {
+            param($manifest)
+            $manifest["launch"]["arguments"] = @($script:launchArguments)
+          }
+          try {
+            $context = Get-GpManifestContext -Path $manifestPath
+            $config = Get-GpAppImageConfig -Context $context
+            $appDir = Join-Path $tempRoot $case.Name
+            & cp -a $script:packageResult.AppDirRoot $appDir
+            $appRun = Write-GpAppImageAppRun -Context $context -Config $config -AppDirRoot $appDir -LogPath (Join-Path $tempRoot "apprun.log")
+            $entryPath = Join-Path $appDir "usr/app/SampleGNUstepLinuxApp.app/SampleGNUstepLinuxApp"
+            Set-Content -Path $entryPath -Value @(
+              '#!/bin/sh'
+              'printf ''count=%s\n'' "${GP_LAUNCHER_ARGUMENT_COUNT-unset}"'
+              'for a do printf ''arg=[%s]\n'' "$a"; done'
+            )
+            Set-GpUnixExecutable -Path $entryPath
+            # A count left over from a packaged app that started this one.
+            $output = @(& env "HOME=$tempRoot" "GP_LAUNCHER_ARGUMENT_COUNT=7" $appRun "--user" 2>&1)
+            Assert-GpEqual -Actual $LASTEXITCODE -Expected 0 -Message ("AppRun should succeed. Output: " + [string]::Join("`n", $output))
+            $lines = @($output | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^(count=|arg=\[)' })
+            Assert-GpEqual -Actual $lines -Expected $case.Expected -Message "AppRun should count only the manifest's own arguments ($($case.Name))."
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $manifestPath
+          }
+        }
+      } finally {
+        if (Test-Path $tempRoot) {
+          Remove-Item -Recurse -Force $tempRoot
+        }
+      }
+    }
+
     It "starts xdg-open children with the host's environment and directory" {
       $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-appimage-host-env-" + [guid]::NewGuid().ToString("N"))
       try {

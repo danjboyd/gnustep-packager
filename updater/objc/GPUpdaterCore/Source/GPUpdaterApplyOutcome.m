@@ -1,4 +1,5 @@
 #import "GPUpdaterApplyOutcome.h"
+#import "GPUpdaterPrivateFile.h"
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -16,6 +17,7 @@ static NSString * const GPApplyOutcomeRequestFileName = @"apply-request.json";
 static NSString * const GPApplyOutcomeStateFileName = @"update-state.json";
 static NSString * const GPApplyOutcomePlanFileName = @"update-plan.json";
 static NSString * const GPApplyOutcomeLockFileName = @"update.lock";
+static NSString * const GPApplyOutcomeScriptFileName = @"apply-appimage.sh";
 
 // How long after the app quits to install an update the helper may take to
 // start on it. Longer than the two minutes the helper waits for the quit.
@@ -263,6 +265,57 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   return [data writeToFile:[directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName] atomically:YES];
 }
 
+static NSError *GPApplyOutcomeError(NSInteger code, NSString *message) {
+  return [NSError errorWithDomain:@"GPUpdaterApplyOutcomeErrorDomain" code:code
+                         userInfo:[NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey]];
+}
+
++ (BOOL)isOwnerRecordForCurrentProcess:(id)record {
+  NSDictionary *owner = GPApplyOutcomeDictionaryValue(record);
+  return owner != nil && [owner isEqual:[self ownerRecordForCurrentProcess]];
+}
+
++ (BOOL)claimInstallInDirectory:(NSString *)directory
+                        version:(NSString *)version
+                        backend:(NSString *)backend
+                    downloadURL:(NSURL *)downloadURL
+                         script:(NSString **)script
+                          error:(NSError **)error {
+  NSError *problem = nil;
+  NSString *scriptPath = nil;
+  intptr_t lock = 0;
+  GPApplyOutcomeLockResult result = [directory length] > 0 ? GPApplyOutcomeLock(directory, &lock) : GPApplyOutcomeLockBusy;
+  if (result != GPApplyOutcomeLockTaken && result != GPApplyOutcomeLockUnsupported) {
+    problem = GPApplyOutcomeError(2, @"The folder for updates could not be locked. Wait a moment, then try again.");
+  } else {
+    // Both have to be this process's: another window's helper can still
+    // finish, and replace the state, after this one has written its plan.
+    NSDictionary *plan = GPApplyOutcomeLoadJSON([directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName]);
+    NSDictionary *state = GPApplyOutcomeLoadJSON([directory stringByAppendingPathComponent:GPApplyOutcomeStateFileName]);
+    NSDictionary *execution = GPApplyOutcomeDictionaryValue([plan objectForKey:@"execution"]);
+    NSDictionary *apply = GPApplyOutcomeDictionaryValue([state objectForKey:@"apply"]);
+    scriptPath = GPApplyOutcomeStringValue([apply objectForKey:@"script"]);
+    if (![self isOwnerRecordForCurrentProcess:[execution objectForKey:@"owner"]] ||
+        ![self isOwnerRecordForCurrentProcess:[apply objectForKey:@"owner"]]) {
+      problem = GPApplyOutcomeError(3, @"Another window has started an update since this one was prepared. Check for updates again.");
+    } else if (![GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"] ||
+               ([backend isEqualToString:@"appimage"] &&
+                ([scriptPath length] == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:scriptPath]))) {
+      problem = GPApplyOutcomeError(4, @"The prepared update is no longer there. Check for updates again.");
+    } else if (![self recordRequestInDirectory:directory version:version backend:backend downloadURL:downloadURL]) {
+      problem = GPApplyOutcomeError(5, @"The update could not be started: its folder can't be written to.");
+    }
+  }
+  GPApplyOutcomeUnlock(lock);
+  if (script != NULL) {
+    *script = problem == nil ? scriptPath : nil;
+  }
+  if (error != NULL) {
+    *error = problem;
+  }
+  return problem == nil;
+}
+
 + (void)removeRequestInDirectory:(NSString *)directory {
   if ([directory length] > 0) {
     [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:GPApplyOutcomeRequestFileName] error:NULL];
@@ -408,7 +461,8 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
     }
     return NO;
   }
-  BOOL written = [data writeToFile:[directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName] atomically:YES];
+  // It can hold the arguments the app was started with.
+  BOOL written = GPUpdaterWritePrivateData(data, [directory stringByAppendingPathComponent:GPApplyOutcomePlanFileName]);
   if (written) {
     // An earlier update's request would be taken for this one's.
     [self removeRequestInDirectory:directory];
@@ -453,8 +507,13 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
       if ([GPApplyOutcomeStringValue([state objectForKey:@"status"]) isEqualToString:@"readyToApply"]) {
         [self clearDirectory:directory];
         [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"downloads"] error:NULL];
-        [fileManager removeItemAtPath:[directory stringByAppendingPathComponent:@"apply-appimage.sh"] error:NULL];
+      } else {
+        // Preparing failed, needed the user, or was cut short.
+        [self removeArgumentFilesInDirectory:directory];
       }
+    } else if (!GPApplyOutcomeRequestIsRecent(directory)) {
+      // Still marked as being applied. Whoever does that has read both.
+      [self removeArgumentFilesInDirectory:directory];
     }
   }
   GPApplyOutcomeUnlock(lock);
@@ -469,12 +528,31 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   GPApplyOutcomeUnlock(lock);
 }
 
+// The plan and the AppImage scripts hold the arguments the app was started
+// with. So do the temporary files a crash while writing them leaves behind.
++ (void)removeArgumentFilesInDirectory:(NSString *)directory {
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  NSString *downloads = [directory stringByAppendingPathComponent:@"downloads"];
+  NSMutableArray *folders = [NSMutableArray arrayWithObject:directory];
+  for (NSString *name in [fileManager contentsOfDirectoryAtPath:downloads error:NULL]) {
+    [folders addObject:[downloads stringByAppendingPathComponent:name]];
+  }
+  for (NSString *folder in folders) {
+    for (NSString *name in [fileManager contentsOfDirectoryAtPath:folder error:NULL]) {
+      if ([name hasPrefix:GPApplyOutcomePlanFileName] || [name hasPrefix:GPApplyOutcomeScriptFileName]) {
+        [fileManager removeItemAtPath:[folder stringByAppendingPathComponent:name] error:NULL];
+      }
+    }
+  }
+}
+
 + (void)clearDirectory:(NSString *)directory {
   if ([directory length] == 0) {
     return;
   }
 
-  NSEnumerator *enumerator = [[NSArray arrayWithObjects:GPApplyOutcomeRequestFileName, GPApplyOutcomeStateFileName, GPApplyOutcomePlanFileName, nil] objectEnumerator];
+  [self removeArgumentFilesInDirectory:directory];
+  NSEnumerator *enumerator = [[NSArray arrayWithObjects:GPApplyOutcomeRequestFileName, GPApplyOutcomeStateFileName, nil] objectEnumerator];
   NSString *name = nil;
   while ((name = [enumerator nextObject]) != nil) {
     [[NSFileManager defaultManager] removeItemAtPath:[directory stringByAppendingPathComponent:name] error:NULL];
