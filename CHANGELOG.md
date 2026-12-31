@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.1.34
+
+### Upgrading
+Change `@v0.1.33` to `@v0.1.34` in your `uses:` lines. No manifest has to
+change. If something other than the packager writes your update feed, check
+that each entry's `kind` is text or left out.
+
 ### Added
 - Reusable workflow: `upload-logs-only: true` keeps the logs of a build whose
   `upload-artifacts` is `false`. Such a build kept nothing before, and still
