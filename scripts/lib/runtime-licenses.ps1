@@ -103,6 +103,33 @@ function Read-GpPacmanDatabaseFile {
   return $sections
 }
 
+# The SHA-256 of each DLL in a package that MSYS2's own build service made, from
+# the package's "mtree" file; none for any other package. The database isn't
+# updated when someone replaces a package's DLL, so a DLL is only MSYS2's build
+# if its hash is here.
+function Get-GpMsys2BuildHashes {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$PackageDirectory,
+    [AllowEmptyString()]
+    [string]$Packager
+  )
+
+  $mtreePath = Join-Path $PackageDirectory "mtree"
+  # "CI (https://github.com/msys2/msys2-autobuild/...)", older ones without the site.
+  if ($Packager -notmatch '^CI \((https://github\.com/)?msys2/msys2-autobuild/' -or -not (Test-Path -LiteralPath $mtreePath -PathType Leaf)) {
+    return @()
+  }
+  $stream = [System.IO.File]::OpenRead($mtreePath)
+  try {
+    $reader = [System.IO.StreamReader]::new([System.IO.Compression.GZipStream]::new($stream, [System.IO.Compression.CompressionMode]::Decompress))
+    $text = $reader.ReadToEnd()
+  } finally {
+    $stream.Dispose()
+  }
+  return @([regex]::Matches($text, '(?mi)^\S+\.dll .*\bsha256digest=([0-9a-f]{64})') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() })
+}
+
 # The packages under Root that have one of these DLLs, from pacman's database
 # there. MSYS2 has one, and so does gnustep-cli-new's Windows toolchain, which
 # is made of MSYS2's packages.
@@ -150,6 +177,7 @@ function Get-GpPacmanLibraryIndex {
       # MSYS2 builds several packages from one source, under the source's name.
       SourcePackage = [string]($description["BASE"] | Select-Object -First 1)
       SourceVersion = [string]($description["VERSION"] | Select-Object -First 1)
+      Msys2BuildHashes = @(Get-GpMsys2BuildHashes -PackageDirectory $directory.FullName -Packager ([string]($description["PACKAGER"] | Select-Object -First 1)))
     }
   }
   return $index
@@ -226,9 +254,10 @@ function Get-GpRuntimeLibraryRecord {
     $detail = if ($null -ne $Owner.Detail) { $Owner.Detail } elseif ($Details.ContainsKey($Owner.Package)) { $Details[$Owner.Package] } else { $Details[($Owner.Package -replace ':.*$', '')] }
   }
   $buildId = Get-GpElfBuildId -Path $File.FullName
+  $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $File.FullName).Hash.ToLowerInvariant()
   return [ordered]@{
     path = [System.IO.Path]::GetRelativePath($PackageRoot, $File.FullName) -replace "\\", "/"
-    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $File.FullName).Hash.ToLowerInvariant()
+    sha256 = $sha256
     buildId = $(if ([string]::IsNullOrWhiteSpace($buildId)) { $null } else { $buildId })
     # "installed" on the build machine, or from the GNUstep "toolchain".
     origin = $(if ($isKnown) { $Owner.Origin } else { $null })
@@ -236,6 +265,9 @@ function Get-GpRuntimeLibraryRecord {
     version = $(if ($null -ne $detail) { $detail.Version } else { $null })
     sourcePackage = $(if ($null -ne $detail -and $detail.SourcePackage) { $detail.SourcePackage } else { $null })
     sourceVersion = $(if ($null -ne $detail -and $detail.SourcePackage) { $detail.SourceVersion } else { $null })
+    # Unchanged from MSYS2's own build, so MSYS2's source of that version is
+    # its source. Null outside MSYS2.
+    msys2Build = $(if ($null -ne $detail -and $detail.ContainsKey("Msys2BuildHashes")) { $detail["Msys2BuildHashes"] -contains $sha256 } else { $null })
   }
 }
 

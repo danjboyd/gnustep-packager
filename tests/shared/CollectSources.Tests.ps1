@@ -42,8 +42,8 @@ Describe "Collecting the source of bundled libraries" {
     }
 
     function New-GpTestLibrary {
-      param([string]$File, [string]$Package, [string]$Version, [string]$Origin = "installed")
-      return @{ path = "usr/lib/$File"; origin = $Origin; sourcePackage = $(if ($Package) { $Package } else { $null }); sourceVersion = $Version }
+      param([string]$File, [string]$Package, [string]$Version, [string]$Origin = "installed", [object]$Msys2Build = $null)
+      return @{ path = "usr/lib/$File"; origin = $Origin; msys2Build = $Msys2Build; sourcePackage = $(if ($Package) { $Package } else { $null }); sourceVersion = $Version }
     }
 
     function Expand-GpTestArchive {
@@ -143,6 +143,21 @@ Describe "Collecting the source of bundled libraries" {
     $report[1] | Should -Match "gnustep-gui-0\.dll.*its own patches"
     $report[1] | Should -Match "libown\.dll.*no package"
     $report[1] | Should -Match "libgone\.dll.*404"
+  }
+
+  It "takes a toolchain's GNUstep library from MSYS2 only if it is MSYS2's own build" {
+    $script:answers["/msys2/mingw-w64-gnustep-base-1.32.0-1.src.tar.zst"] = "stock base"
+    $script:answers["/msys2/mingw-w64-gnustep-gui-0.33.0-1.src.tar.zst"] = "stock gui"
+    $provenance = New-GpTestProvenance -Name "App.msi" -Backend "msi" -Libraries @(
+      (New-GpTestLibrary "gnustep-base-1_32.dll" "mingw-w64-gnustep-base" "1.32.0-1" "toolchain" $true)
+      (New-GpTestLibrary "gnustep-gui-0.dll" "mingw-w64-gnustep-gui" "0.33.0-1" "toolchain" $false)
+    )
+
+    Invoke-GpTestCollect -Provenance $provenance -AllowMissing
+
+    $tree = Expand-GpTestArchive
+    @(Get-ChildItem -LiteralPath (Join-Path $tree "msys2")).Name | Should -Be @("mingw-w64-gnustep-base-1.32.0-1")
+    ((Get-Content -Raw (Join-Path $tree "SOURCES.md")) -split "## Not in this archive")[1] | Should -Match "gnustep-gui-0\.dll.*its own patches"
   }
 
   It "refuses a file name that leads out of the archive, and a wrong hash" {

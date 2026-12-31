@@ -83,6 +83,44 @@ Describe "Licence texts of runtime libraries" {
       Should -Match "2 runtime libraries.*No package was found for: libown-1\.dll\. .*no licence file: libsilent-1\.dll\."
   }
 
+  It "records which toolchain libraries are MSYS2's own unchanged builds" {
+    $toolchain = Join-Path $script:root "toolchain"
+    $ci = "%PACKAGER%`nCI (https://github.com/msys2/msys2-autobuild/actions/runs/1/job/2)`n"
+    # libstock is as MSYS2 built it. A patched libcarried replaced MSYS2's, which
+    # pacman's database doesn't show. librebuilt is someone else's package.
+    foreach ($case in @(
+        @{ Name = "stock"; Recorded = "stock"; Extra = $ci }
+        @{ Name = "older"; Recorded = "older"; Extra = "%PACKAGER%`nCI (msys2/msys2-autobuild/1a2b3c4d/123)`n" }
+        @{ Name = "carried"; Recorded = "MSYS2's build"; Extra = $ci }
+        @{ Name = "rebuilt"; Recorded = "rebuilt"; Extra = "%PACKAGER%`nUnknown Packager`n" }
+        @{ Name = "unlisted"; Recorded = $null; Extra = $ci }
+      )) {
+      $file = "lib$($case.Name).dll"
+      New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/bin/$file") -Text $case.Name
+      New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/$file") -Text $case.Name
+      New-GpLicenseTestPackage -Root $toolchain -Name "clang-$($case.Name)" -Version "1-1" -Extra $case.Extra -Files @("clang64/bin/$file")
+      if ($null -ne $case.Recorded) {
+        $hash = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($case.Recorded))).ToLowerInvariant()
+        $stream = [System.IO.Compression.GZipStream]::new([System.IO.File]::Create((Join-Path $toolchain "var/lib/pacman/local/clang-$($case.Name)-1-1/mtree")), [System.IO.Compression.CompressionMode]::Compress)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes("#mtree`n/set type=file uid=1 gid=1 mode=644`n./clang64/bin/$file time=1.0 size=5 sha256digest=$hash`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Dispose()
+      }
+    }
+    Mock Get-GpMsys2PacmanPath { $null }
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows" -ToolchainRoot $toolchain
+
+    $builds = @{}
+    foreach ($library in $result.Libraries) { $builds[$library.package] = $library.msys2Build }
+    $builds["clang-stock"] | Should -BeTrue
+    $builds["clang-older"] | Should -BeTrue
+    foreach ($name in @("clang-carried", "clang-rebuilt", "clang-unlisted")) {
+      $builds[$name] | Should -BeOfType [bool] -Because $name
+      $builds[$name] | Should -BeFalse -Because $name
+    }
+  }
+
   It "takes them from the toolchain's packages when MSYS2 has none of them installed" {
     # As on a build machine that gets its whole runtime from gnustep-cli-new.
     $toolchain = Join-Path $script:root "toolchain"

@@ -101,7 +101,9 @@ mimalloc from Alpine Linux, whose licences don't ask for source; its
 It downloads the source packages from MSYS2, Launchpad or snapshot.debian.org
 and stops if any is missing, with a list. With `-AllowMissing` it writes the
 archive anyway, and `SOURCES.md` inside names what isn't there. Add that
-yourself. For now that includes the GNUstep libraries of a gnustep-cli-new
-toolchain, and any library you build yourself and don't own.
+yourself. For now that includes the GNUstep libraries that a gnustep-cli-new
+toolchain builds or patches, and any library you build yourself and don't own.
+A Windows toolchain's GNUstep libraries are collected if they are MSYS2's own
+unchanged builds, which the provenance file records as `msys2Build`.
 
 A package that never leaves your organization doesn't need this.
