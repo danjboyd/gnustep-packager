@@ -460,6 +460,10 @@ Important fields:
   see [msi-runtime-policy.md](msi-runtime-policy.md#dependency-closure)
 - `wix.version`
 - `wix.downloadUrl`
+- `wix.sha256`: the SHA-256 the WiX zip must have; a different download is
+  deleted and the build stops. The packager knows it for the default
+  `downloadUrl`. Set it with a `downloadUrl` of your own, whose download is
+  otherwise not checked, only noted in the log.
 - `wix.toolRoot`
 - `wix.skipValidation`
 - `wix.suppressedIces`

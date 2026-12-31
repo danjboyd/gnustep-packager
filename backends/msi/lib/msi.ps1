@@ -216,6 +216,46 @@ function Write-GpMsiBundledFonts {
   return @($notices.ToArray())
 }
 
+# WiX releases this packager knows the SHA-256 of. WiX 3 publishes none.
+$script:GpMsiKnownWixDownloads = @{
+  "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip" = "2c1888d5d1dba377fc7fa14444cf556963747ff9a0a289a3599cf09da03b9e2e"
+}
+
+# The SHA-256 the WiX zip must have: backends.msi.wix.sha256, or the known one
+# for downloadUrl. Empty when neither is there.
+function Get-GpMsiWixSha256 {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$WixConfig
+  )
+
+  $configured = if ($WixConfig.Contains("sha256")) { ([string]$WixConfig["sha256"]).Trim().ToLowerInvariant() } else { "" }
+  if ($configured) {
+    if ($configured -notmatch '\A[0-9a-f]{64}\z') {
+      throw "backends.msi.wix.sha256 must be 64 hexadecimal digits, not '$configured'."
+    }
+    return $configured
+  }
+  return [string]$script:GpMsiKnownWixDownloads[[string]$WixConfig["downloadUrl"]]
+}
+
+function Assert-GpMsiWixDownload {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sha256,
+    [Parameter(Mandatory = $true)][string]$Uri
+  )
+
+  if (-not $Sha256) {
+    return
+  }
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+  if ($actual -ne $Sha256) {
+    Remove-Item -Force -LiteralPath $Path
+    throw "The WiX download from $Uri has SHA-256 $actual, not the expected $Sha256. It was deleted and not used. For another WiX version, set backends.msi.wix.sha256 too."
+  }
+}
+
 function Get-GpMsiConfig {
   param(
     [Parameter(Mandatory = $true)]
@@ -337,6 +377,7 @@ function Get-GpMsiConfig {
     WixToolRoot = $wixToolRoot
     WixVersion = [string]$wixConfig["version"]
     WixDownloadUrl = [string]$wixConfig["downloadUrl"]
+    WixSha256 = Get-GpMsiWixSha256 -WixConfig $wixConfig
     WixSkipValidation = [bool]$wixConfig["skipValidation"]
     WixSuppressedIces = [string[]]@($wixConfig["suppressedIces"])
     SigningEnabled = [bool]$signingConfig["enabled"]
@@ -1986,6 +2027,10 @@ function Ensure-GpWixTools {
   Ensure-GpDirectory -Path $WorkPaths.DownloadRoot | Out-Null
   $zipPath = Join-Path $WorkPaths.DownloadRoot ("wix-{0}.zip" -f $Config.WixVersion)
   Save-GpDownload -Uri $Config.WixDownloadUrl -Path $zipPath
+  Assert-GpMsiWixDownload -Path $zipPath -Sha256 $Config.WixSha256 -Uri $Config.WixDownloadUrl
+  if (-not $Config.WixSha256) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message "WiX download not checked: backends.msi.wix.sha256 isn't set for this downloadUrl"
+  }
   Expand-Archive -Path $zipPath -DestinationPath $Config.WixToolRoot -Force
 
   $heat = Resolve-Tool -toolName "heat.exe"

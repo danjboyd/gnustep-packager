@@ -35,6 +35,8 @@ last's. To keep the old result, reverse the list. See
   of a release it shipped (MSYS2's `1.31.1-9` or gnustep-cli-new's
   `1.31.1-10.5`). A Windows component inventory that says `TBD` no longer
   counts as built from source.
+- MSI: the WiX zip the packager downloads must have the expected SHA-256. For
+  another WiX, set `backends.msi.wix.sha256` with `downloadUrl`.
 
 ### Fixed
 - AppImage: a backslash in an `environment` value, a launch argument or an

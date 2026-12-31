@@ -1119,6 +1119,10 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[A-Fa-f0-9]{64}$"
+                },
                 "toolRoot": {
                   "type": "string",
                   "minLength": 1
