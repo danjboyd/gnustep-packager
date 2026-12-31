@@ -406,6 +406,7 @@ Important fields:
 - `runtimeNotices[].source`
 - `runtimeNotices[].homepage`
 - `runtimeNotices[].stageRelativePath`
+- `runtimeNotices[].libraries`
 
 ## `backends`
 Backend-specific toggles and settings.
