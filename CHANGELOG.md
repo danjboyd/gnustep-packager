@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- A build no longer waits forever when the download of `appimagetool`, WiX or
+  an `msys2-package-urls` package stalls. An attempt ends when no data arrives
+  for 60 seconds, and there are three. The error names the URL.
+
 ## v0.1.28
 
 ### Upgrading
@@ -22,8 +27,8 @@ change.
   and in the notice's own name.
 
 ### Known limits
-- MSYS2's packages of giflib, gmp, gnutls, libidn2, nettle and p11-kit have no
-  licence file, so the warning still names their DLLs. On Linux it still names
+- MSYS2's packages of giflib, gmp, gnutls, libidn2, libxslt, nettle and
+  p11-kit have no licence file, so the warning still names their DLLs. On Linux it still names
   the GNUstep toolchain's own libraries.
 - MSYS2's GNUstep Base package has only the GPL's text, although the library is
   under the LGPL. The LGPL's text comes with the GNUstep GUI package. If you

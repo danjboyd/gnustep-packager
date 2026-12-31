@@ -5,6 +5,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "host-setup.ps1")
 # The licence texts of bundled runtime libraries: runtime-licenses.ps1.
 . (Join-Path $PSScriptRoot "runtime-licenses.ps1")
+# Save-GpDownload: downloads.ps1.
+. (Join-Path $PSScriptRoot "downloads.ps1")
 
 function Get-GpToolRoot {
   return (Resolve-Path (Join-Path $PSScriptRoot "..\\..")).Path

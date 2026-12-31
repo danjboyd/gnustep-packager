@@ -232,7 +232,7 @@ jobs:
             *) echo "No PowerShell build for $(uname -m)." >&2; exit 1 ;;
           esac
           mkdir -p /opt/microsoft/powershell/7
-          curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${pwsh_arch}.tar.gz" \
+          curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell-7.4.6-linux-${pwsh_arch}.tar.gz" \
             | tar -xz -C /opt/microsoft/powershell/7
           chmod +x /opt/microsoft/powershell/7/pwsh
           ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh
@@ -729,7 +729,7 @@ jobs:
           foreach ($url in @($env:GP_MSYS2_PACKAGE_URLS -split '\s+' | Where-Object { $_ })) {
             $package = Join-Path $downloadRoot ([System.IO.Path]::GetFileName(([uri]$url).AbsolutePath))
             Write-Host "Downloading $url"
-            Invoke-WebRequest -Uri $url -OutFile $package
+            Save-GpDownload -Uri $url -Path $package
 
             # The MSYS2 shell the workflow set up, for anything built against it.
             $env:MSYSTEM = 'CLANG64'

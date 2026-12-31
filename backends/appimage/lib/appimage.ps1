@@ -1156,7 +1156,7 @@ function Ensure-GpAppImageTool {
   Ensure-GpDirectory -Path $Config.AppImageToolRoot | Out-Null
   Ensure-GpDirectory -Path $WorkPaths.DownloadRoot | Out-Null
   $downloadPath = Join-Path $WorkPaths.DownloadRoot $Config.AppImageToolFileName
-  Invoke-WebRequest -Uri $Config.AppImageToolDownloadUrl -OutFile $downloadPath
+  Save-GpDownload -Uri $Config.AppImageToolDownloadUrl -Path $downloadPath
   Copy-Item -Force $downloadPath $toolPath
   Set-GpUnixExecutable -Path $toolPath
   return $toolPath

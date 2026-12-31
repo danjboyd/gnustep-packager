@@ -172,7 +172,7 @@ printf 'gnustep-cli-new bootstrap: %s\n' "$bootstrap_url" | tee -a "$log_root/gn
 printf 'gnustep-cli-new root: %s\n' "$install_root" | tee -a "$log_root/gnustep-cli-new-selection.log"
 
 run_logged "$log_root/gnustep-cli-new-bootstrap-download.log" \
-  curl -fsSL "$bootstrap_url" -o "$bootstrap_path"
+  curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 --retry 2 "$bootstrap_url" -o "$bootstrap_path"
 
 if [ -n "$bootstrap_sha256" ]; then
   if command -v sha256sum >/dev/null 2>&1; then
