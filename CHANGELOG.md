@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.1.29
+
+### Upgrading
+Change `@v0.1.28` to `@v0.1.29` in your `uses:` lines. No manifest has to
+change. If your app builds its own copy of the updater, read "Changed" and the
+first item of "Fixed" first.
+
 ### Added
 - Updater (Linux AppImage): an app that calls `GPUpdaterCaptureLaunchArguments`
   at startup restarts after an update with the arguments the user gave. Apps
@@ -20,6 +27,12 @@
 ### Changed
 - Updater: copies that build `GPUpdaterCore` without its `Makefile` need to add
   `Source/GPUpdaterPrivateFile.m`.
+
+### Known limits
+- The first update to a version with this change can't keep the arguments,
+  because the old version installs it. Later updates can.
+- When a window refuses to restart, the alert's title is "Update Check Failed".
+  Its text gives the real reason.
 
 ## v0.1.28
 
