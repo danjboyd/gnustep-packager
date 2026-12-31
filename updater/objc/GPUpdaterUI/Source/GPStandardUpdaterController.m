@@ -316,7 +316,9 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   GPUpdateAsset *asset = [result asset];
   NSMutableDictionary *assetDictionary = [NSMutableDictionary dictionary];
   [assetDictionary setObject:[asset backend] forKey:@"backend"];
-  [assetDictionary setObject:[asset kind] forKey:@"kind"];
+  if ([asset kind] != nil) {
+    [assetDictionary setObject:[asset kind] forKey:@"kind"];
+  }
   [assetDictionary setObject:[asset name] forKey:@"name"];
   [assetDictionary setObject:[[asset URL] absoluteString] forKey:@"url"];
   [assetDictionary setObject:[NSNumber numberWithUnsignedLongLong:[asset sizeBytes]] forKey:@"sizeBytes"];

@@ -407,6 +407,10 @@ static GPUpdateAsset *GPUpdateAssetFromDictionary(NSDictionary *dictionary) {
   if ([asset.backend length] == 0 || !GPUpdaterIsPlainFileName(asset.name) || asset.URL == nil) {
     return nil;
   }
+  // "kind" may be left out or empty, but one that isn't a string is a broken entry.
+  if ([dictionary objectForKey:@"kind"] != nil && asset.kind == nil) {
+    return nil;
+  }
 
   return asset;
 }
