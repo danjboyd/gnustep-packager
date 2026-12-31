@@ -34,17 +34,27 @@ static void GPProbePausedClearDirectory(id self, SEL command, NSString *director
   ((void (*)(id, SEL, NSString *))GPProbeClearDirectory)(self, command, directory);
 }
 
+// On Windows argv is in the ANSI code page; GNUstep's copy is not.
+static NSString *GPProbeArgument(const char *argv[], int index) {
+#if defined(_WIN32)
+  (void)argv;
+  return [[[NSProcessInfo processInfo] arguments] objectAtIndex:index];
+#else
+  return [NSString stringWithUTF8String:argv[index]];
+#endif
+}
+
 int main(int argc, const char *argv[]) {
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
   int status = 0;
-  NSString *command = argc > 1 ? [NSString stringWithUTF8String:argv[1]] : @"";
-  NSString *argument = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : @"";
+  NSString *command = argc > 1 ? GPProbeArgument(argv, 1) : @"";
+  NSString *argument = argc > 2 ? GPProbeArgument(argv, 2) : @"";
 
   if ([command isEqualToString:@"record"] && argc == 6) {
     BOOL recorded = [GPUpdaterApplyOutcome recordRequestInDirectory:argument
-                                                            version:[NSString stringWithUTF8String:argv[3]]
-                                                            backend:[NSString stringWithUTF8String:argv[4]]
-                                                        downloadURL:[NSURL URLWithString:[NSString stringWithUTF8String:argv[5]]]];
+                                                            version:GPProbeArgument(argv, 3)
+                                                            backend:GPProbeArgument(argv, 4)
+                                                        downloadURL:[NSURL URLWithString:GPProbeArgument(argv, 5)]];
     status = recorded ? 0 : 1;
   } else if ([command isEqualToString:@"outcome"] && argc == 3) {
     GPUpdaterApplyOutcome *outcome = [GPUpdaterApplyOutcome outcomeInDirectory:argument];
@@ -101,10 +111,10 @@ int main(int argc, const char *argv[]) {
   } else if ([command isEqualToString:@"describe"] && argc == 3) {
     GPProbePrint(GPUpdaterDescribeMSIExitCode([argument integerValue]));
   } else if ([command isEqualToString:@"update"] && argc == 5) {
-    NSString *helper = [NSString stringWithUTF8String:argv[3]];
+    NSString *helper = GPProbeArgument(argv, 3);
     NSString *planPath = [argument stringByAppendingPathComponent:@"update-plan.json"];
     NSString *statePath = [argument stringByAppendingPathComponent:@"update-state.json"];
-    NSData *template = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[4]]];
+    NSData *template = [NSData dataWithContentsOfFile:GPProbeArgument(argv, 4)];
     NSDictionary *plan = template != nil ? [NSJSONSerialization JSONObjectWithData:template options:0 error:NULL] : nil;
     if (![GPUpdaterApplyOutcome writePlan:plan inDirectory:argument error:NULL]) {
       return 3;

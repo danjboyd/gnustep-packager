@@ -131,24 +131,6 @@ static BOOL GPHelperUpdateState(NSString *statePath,
   return GPHelperWriteJSONFile(state, statePath, &error);
 }
 
-// Windows names the variable "Path", and a process started by the MSI
-// launcher keeps that spelling, so the lookup must ignore case there.
-static NSString *GPHelperPathVariable(void) {
-  NSDictionary *environment = [[NSProcessInfo processInfo] environment];
-#if defined(_WIN32)
-  NSEnumerator *keyEnumerator = [environment keyEnumerator];
-  NSString *key = nil;
-  while ((key = [keyEnumerator nextObject]) != nil) {
-    if ([key caseInsensitiveCompare:@"PATH"] == NSOrderedSame) {
-      return GPHelperStringValue([environment objectForKey:key]);
-    }
-  }
-  return nil;
-#else
-  return GPHelperStringValue([environment objectForKey:@"PATH"]);
-#endif
-}
-
 #if defined(_WIN32)
 // System tools (certutil, msiexec) come from the system directory, never
 // from PATH or the working directory.
@@ -163,16 +145,10 @@ static NSString *GPHelperSystemExecutable(NSString *name) {
   NSString *path = [systemDirectory stringByAppendingPathComponent:name];
   return [[NSFileManager defaultManager] isExecutableFileAtPath:path] ? path : nil;
 }
-#endif
-
-static NSString *GPHelperFindExecutable(NSArray *candidateNames) {
-  NSString *pathVariable = GPHelperPathVariable();
-#if defined(_WIN32)
-  NSString *separator = @";";
 #else
-  NSString *separator = @":";
-#endif
-  NSArray *pathEntries = [pathVariable componentsSeparatedByString:separator];
+static NSString *GPHelperFindExecutable(NSArray *candidateNames) {
+  NSString *pathVariable = GPHelperStringValue([[[NSProcessInfo processInfo] environment] objectForKey:@"PATH"]);
+  NSArray *pathEntries = [pathVariable componentsSeparatedByString:@":"];
 
   NSEnumerator *candidateEnumerator = [candidateNames objectEnumerator];
   NSString *candidateName = nil;
@@ -198,6 +174,7 @@ static NSString *GPHelperFindExecutable(NSArray *candidateNames) {
 
   return nil;
 }
+#endif
 
 // A tool's output as text. Windows tools such as certutil print paths in the
 // ANSI code page, so output that isn't UTF-8 is read as Latin-1, which takes
@@ -1110,6 +1087,25 @@ static int GPHelperApply(NSDictionary *plan, NSString *statePath, NSInteger wait
   return 1;
 }
 
+// The arguments, the program's name first. On Windows argv is in the ANSI code
+// page, which can't hold every path, so GNUstep's copy, from the wide command
+// line, is used there.
+static NSArray *GPHelperArguments(int argc, const char *argv[]) {
+#if defined(_WIN32)
+  (void)argc;
+  (void)argv;
+  return [[NSProcessInfo processInfo] arguments];
+#else
+  NSMutableArray *arguments = [NSMutableArray array];
+  int index;
+  for (index = 0; index < argc; index++) {
+    NSString *argument = [NSString stringWithUTF8String:argv[index]];
+    [arguments addObject:argument != nil ? argument : @""];
+  }
+  return arguments;
+#endif
+}
+
 int main(int argc, const char *argv[]) {
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
@@ -1119,26 +1115,28 @@ int main(int argc, const char *argv[]) {
   NSInteger waitPID = 0;
   BOOL dryRun = NO;
 
-  int index = 1;
-  while (index < argc) {
-    NSString *argument = [NSString stringWithUTF8String:argv[index]];
-    if ([argument isEqualToString:@"--mode"] && (index + 1) < argc) {
-      mode = [NSString stringWithUTF8String:argv[index + 1]];
+  NSArray *arguments = GPHelperArguments(argc, argv);
+  NSUInteger count = [arguments count];
+  NSUInteger index = 1;
+  while (index < count) {
+    NSString *argument = [arguments objectAtIndex:index];
+    if ([argument isEqualToString:@"--mode"] && (index + 1) < count) {
+      mode = [arguments objectAtIndex:index + 1];
       index += 2;
       continue;
     }
-    if ([argument isEqualToString:@"--plan"] && (index + 1) < argc) {
-      planPath = [NSString stringWithUTF8String:argv[index + 1]];
+    if ([argument isEqualToString:@"--plan"] && (index + 1) < count) {
+      planPath = [arguments objectAtIndex:index + 1];
       index += 2;
       continue;
     }
-    if ([argument isEqualToString:@"--state-file"] && (index + 1) < argc) {
-      statePath = [NSString stringWithUTF8String:argv[index + 1]];
+    if ([argument isEqualToString:@"--state-file"] && (index + 1) < count) {
+      statePath = [arguments objectAtIndex:index + 1];
       index += 2;
       continue;
     }
-    if ([argument isEqualToString:@"--wait-pid"] && (index + 1) < argc) {
-      waitPID = [[NSString stringWithUTF8String:argv[index + 1]] integerValue];
+    if ([argument isEqualToString:@"--wait-pid"] && (index + 1) < count) {
+      waitPID = [[arguments objectAtIndex:index + 1] integerValue];
       index += 2;
       continue;
     }
@@ -1148,7 +1146,7 @@ int main(int argc, const char *argv[]) {
       continue;
     }
 
-    fprintf(stderr, "Unknown argument: %s\n", argv[index]);
+    fprintf(stderr, "Unknown argument: %s\n", [argument UTF8String]);
     [pool release];
     return 2;
   }

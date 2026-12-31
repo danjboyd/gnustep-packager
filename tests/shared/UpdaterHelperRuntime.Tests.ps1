@@ -259,7 +259,8 @@ Describe "Updater helper runtime" {
         [string]$Platform = "windows-x64",
         [string]$AssetName = "MyGNUstepApp-1.2.3.msi",
         [string]$FeedSha256,
-        [string]$WorkingFolder = "work"
+        [string]$WorkingFolder = "work",
+        [string]$StateFolder = "state"
       )
 
       $root = New-GpTestRoot
@@ -280,8 +281,9 @@ Describe "Updater helper runtime" {
         }
         if ($EdSignature) { $asset["edSignature"] = $EdSignature }
         if ($VersionSignature) { $asset["versionSignature"] = $VersionSignature }
-        $planPath = Join-Path $root "plan.json"
-        $statePath = Join-Path $root "update-state.json"
+        $stateRoot = Ensure-GpDirectory -Path (Join-Path $root $StateFolder)
+        $planPath = Join-Path $stateRoot "plan.json"
+        $statePath = Join-Path $stateRoot "update-state.json"
         [System.IO.File]::WriteAllText($planPath, ([ordered]@{
           formatVersion = 1
           package = $package
@@ -454,6 +456,22 @@ Describe "Updater helper runtime" {
 
     $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -WorkingFolder ("J" + [char]0x00FC + "rgen")
     Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "The download should be hashed and prepared ($(Get-GpTestStateError -State $result.State))."
+  }
+
+  # Windows gives main() its arguments in the ANSI code page. That has the
+  # first folder's letters, in other bytes than UTF-8, but not the second's.
+  It "reads its plan and writes its state in a folder with a non-ASCII name: <Name>" -TestCases @(
+    @{ Name = "Jos" + [char]0x00E9 }
+    @{ Name = "Jos" + [char]0x00E9 + " " + [char]0x6E2C + [char]0x8A66 }
+  ) {
+    param($Name)
+    if ($null -eq $script:helperPath) {
+      Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
+      return
+    }
+
+    $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -StateFolder $Name
+    Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "The helper should prepare the update ($(Get-GpTestStateError -State $result.State))."
   }
 
   It "refuses a validly signed older payload offered as a newer version (rollback)" {
