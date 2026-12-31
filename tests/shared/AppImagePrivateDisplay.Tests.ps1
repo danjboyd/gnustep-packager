@@ -111,7 +111,8 @@ Describe "AppImage smoke launch display" -Skip:(-not $IsLinux) {
     Invoke-GpAppImageSmoke -Context $context -Config $config -ValidationPlan $script:plan -ValidationRoot $script:work -SmokeLog $log -DisplayEnvironment ([ordered]@{}) | Out-Null
     $lines = @(Get-Content -Path $record)
     @($lines | Where-Object { $_ -match '^(DISPLAY|WAYLAND_DISPLAY|WAYLAND_SOCKET|XAUTHORITY)=' }) | Should -BeNullOrEmpty
-    @($lines | Where-Object { $_ -match '98[67]' }) | Should -BeNullOrEmpty
+    # Whole values: the random folder names can have 986 or 987 in them.
+    @($lines | Where-Object { $_ -match 'caller-987|=:986|wayland-986|/run/user/986' }) | Should -BeNullOrEmpty
     $lines | Should -Contain "GP_TEST_KEEP=yes"
     Get-Content -Raw $log | Should -Match "Ignored from smoke.environment.*DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR"
   }
