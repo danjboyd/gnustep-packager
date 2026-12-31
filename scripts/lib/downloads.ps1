@@ -35,6 +35,8 @@ function Save-GpDownload {
   for ($attempt = 1; $true; $attempt++) {
     $client = [System.Net.Http.HttpClient]::new()
     $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    # Some sites, such as Launchpad, refuse a request that names no program.
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd("gnustep-packager")
     $response = $null
     $file = $null
     $status = 0

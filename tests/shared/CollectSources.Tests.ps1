@@ -21,7 +21,10 @@ Describe "Collecting the source of bundled libraries" {
       while ($listener.IsListening) {
         try { $context = $listener.GetContext() } catch { return }
         $text = $answers[$context.Request.RawUrl]
-        if ($null -eq $text) {
+        if (-not $context.Request.UserAgent) {
+          # As Launchpad does.
+          $context.Response.StatusCode = 403
+        } elseif ($null -eq $text) {
           $context.Response.StatusCode = 404
         } else {
           $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
