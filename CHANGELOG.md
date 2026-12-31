@@ -10,6 +10,10 @@
   or an unpacked copy of it.
 
 ### Fixed
+- Updater: Install Update works when the feed's entry has no `kind`. Before, it
+  did nothing. An entry whose `kind` isn't text (null, a number or a list) is
+  no longer offered; it could never be installed. The packager's own feeds
+  always have a `kind`.
 - The licence texts the packager supplies for gnutls and p11-kit are named
   after the releases MSYS2 ships now (3.8.14 and 0.26.6). The texts are the
   same.

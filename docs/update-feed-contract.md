@@ -244,6 +244,9 @@ App Library. The updater ignores them, and they don't change `formatVersion`.
   `package-release-with-updates.yml` copies every package output except
   `.metadata.json` and `.diagnostics.txt`, so it already does.
 
+`kind` is optional for the updater and may be empty. An asset whose `kind` is
+present but isn't a string is ignored when the feed is read.
+
 Each asset must have `edSignature`: the base64 Ed25519 signature of the asset
 file's bytes, made with the private half of `updates.publicEDKey` (Sparkle's
 `sign_update` makes the same signature). gnustep-packager doesn't sign: the

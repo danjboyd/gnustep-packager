@@ -134,6 +134,19 @@ Describe "Updater platform selection" {
     Invoke-GpSelect -Platform "linux-x64" -Assets $assets | Should -Be "none"
   }
 
+  It "accepts an asset with no kind or an empty one, but not one whose kind isn't a string" {
+    if ($null -eq $script:probePath) { Set-ItResult -Skipped -Because "GPUpdaterCore can't be built here"; return }
+    $asset = New-GpTestAsset -Name "App.AppImage" -Platform "linux-x64"
+    $asset.Remove("kind")
+    Invoke-GpSelect -Platform "linux-x64" -Assets @($asset) | Should -Be "App.AppImage"
+    $asset["kind"] = ""
+    Invoke-GpSelect -Platform "linux-x64" -Assets @($asset) | Should -Be "App.AppImage"
+    foreach ($kind in @(7, $null, @("appimage"))) {
+      $asset["kind"] = $kind
+      Invoke-GpSelect -Platform "linux-x64" -Assets @($asset) | Should -Be "none" -Because "kind is $(ConvertTo-Json -Compress -InputObject $kind)"
+    }
+  }
+
   It "reports this machine's platform" {
     if ($null -eq $script:probePath) { Set-ItResult -Skipped -Because "GPUpdaterCore can't be built here"; return }
     $expected = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
