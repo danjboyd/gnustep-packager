@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- The licence texts the packager supplies for gnutls and p11-kit are named
+  after the releases MSYS2 ships now (3.8.14 and 0.26.6). The texts are the
+  same.
+
 ## v0.1.33
 
 ### Upgrading
