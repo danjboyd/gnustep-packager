@@ -286,6 +286,17 @@ static NSString *GPHelperStagedPayloadPath(NSString *workingRoot, NSString *suff
 static BOOL GPHelperCreateStagingDirectory(NSString *payloadPath, NSError **error) {
   NSFileManager *fileManager = [NSFileManager defaultManager];
   NSString *directory = [payloadPath stringByDeletingLastPathComponent];
+#if defined(_WIN32)
+  // Windows' file calls take at most MAX_PATH characters, the final NUL
+  // included (for a folder, room for a short file name too). The download is
+  // first written with ".part" after its name.
+  if ([payloadPath length] + [@".part" length] >= 260 || [directory length] >= 248) {
+    if (error != NULL) {
+      *error = GPHelperSimpleError(9, [NSString stringWithFormat:@"The folder for the download has too long a path for Windows: %@", directory]);
+    }
+    return NO;
+  }
+#endif
   NSDictionary *attributes = [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0700] forKey:NSFilePosixPermissions];
   [fileManager createDirectoryAtPath:[directory stringByDeletingLastPathComponent]
          withIntermediateDirectories:YES

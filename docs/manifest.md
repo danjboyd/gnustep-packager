@@ -104,7 +104,9 @@ Important fields:
   terminal or a file manager. `{@callerDirectory}` is Linux (AppImage) only:
   set it under `platformOverrides.linux.launch.workingDirectory`, and keep a
   package directory in `launch.workingDirectory` for Windows and macOS.
-- `pathPrepend`
+- `pathPrepend`: folders put in front of `PATH`. The first one listed is
+  searched first, on Windows (MSI) and Linux (AppImage). See
+  [MSI search order change](msi-launcher-design.md#path-order).
 - `resourceRoots`
 - `env`
 
@@ -400,6 +402,18 @@ Examples:
 - shortcut names
 - menu categories
 - file associations
+- URL schemes: `urlSchemes: [{"scheme": "myapp", "description": "MyApp link"}]`
+  makes the app open `myapp:` links. The app gets the whole URL as a launch
+  argument, which gnustep-gui treats as a file to open: the app's delegate must
+  implement `application:openFiles:` or `application:openFile:` and recognise
+  the URL there, or the app starts with an error alert (the URL isn't a file).
+  Any web page or program can send one, so treat it as untrusted
+  input. Schemes of the system or of browsers (`http`, `file`, `mailto`) are
+  refused. The MSI registers the scheme for its install scope, replacing
+  another app's registration of the same scheme, and uninstall removes it. The
+  AppImage declares it in its desktop entry, which takes effect once the
+  AppImage is integrated into the desktop. DMGs and the portable ZIP don't
+  register schemes.
 
 ## `compliance`
 Optional runtime notice metadata for packaged payload contents.
@@ -441,8 +455,15 @@ Important fields:
 - `ignoredRuntimeDependencies`
 - `validation.maxArtifactBytes`
 - `validation.requireLoaderSearchPath`
+- `validation.requireToolchainLibraries`: fail packaging when a GNUstep
+  runtime library in the install tree isn't the toolchain's (default: warn);
+  see [msi-runtime-policy.md](msi-runtime-policy.md#dependency-closure)
 - `wix.version`
 - `wix.downloadUrl`
+- `wix.sha256`: the SHA-256 the WiX zip must have; a different download is
+  deleted and the build stops. The packager knows it for the default
+  `downloadUrl`. Set it with a `downloadUrl` of your own, whose download is
+  otherwise not checked, only noted in the log.
 - `wix.toolRoot`
 - `wix.skipValidation`
 - `wix.suppressedIces`

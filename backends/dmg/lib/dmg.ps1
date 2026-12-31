@@ -67,7 +67,13 @@ function Get-GpDmgValue {
   return $Default
 }
 
+# How often a "Resource busy" hdiutil call is tried in all, and the base delay
+# between tries (attempt n waits n times this). Tests set the delay to 0.
+$script:GpDmgBusyRetryAttempts = 4
+$script:GpDmgBusyRetryDelaySeconds = 5
+
 # Runs a native tool, appends its combined output to the log and returns it.
+# An hdiutil call that fails with "Resource busy" is retried (see above).
 # Throws on a non-zero exit code unless -AllowFailure is given.
 function Invoke-GpDmgTool {
   param(
@@ -80,20 +86,39 @@ function Invoke-GpDmgTool {
     [switch]$Quiet
   )
 
-  Write-GpDmgLogLine -LogPath $LogPath -Message ("RUN {0} {1}" -f $FilePath, ([string]::Join(" ", @($ArgumentList))))
-  $global:LASTEXITCODE = 0
-  $output = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object { [string]$_ })
-  $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+  $attempt = 0
+  while ($true) {
+    $attempt++
+    Write-GpDmgLogLine -LogPath $LogPath -Message ("RUN {0} {1}" -f $FilePath, ([string]::Join(" ", @($ArgumentList))))
+    $global:LASTEXITCODE = 0
+    $output = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object { [string]$_ })
+    $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
 
-  if (-not [string]::IsNullOrWhiteSpace($LogPath) -and $output.Count -gt 0) {
-    Add-Content -Path $LogPath -Value $output
-  }
-  if (-not $Quiet) {
-    foreach ($line in $output) {
-      Write-Host $line
+    if (-not [string]::IsNullOrWhiteSpace($LogPath) -and $output.Count -gt 0) {
+      Add-Content -Path $LogPath -Value $output
+    }
+    if (-not $Quiet) {
+      foreach ($line in $output) {
+        Write-Host $line
+      }
+    }
+    Write-GpDmgLogLine -LogPath $LogPath -Message ("EXIT {0}" -f $exitCode)
+
+    # hdiutil create, attach and convert fail now and then with "Resource
+    # busy" while the disk-image service is still releasing an earlier image
+    # (seen on hosted macOS runners). The same command succeeds a moment later.
+    if (($exitCode -eq 0) -or ($attempt -ge $script:GpDmgBusyRetryAttempts) -or
+        ((Split-Path -Leaf $FilePath) -ne "hdiutil") -or
+        (-not ([string]::Join(" ", $output) -match "Resource busy"))) {
+      break
+    }
+    $delay = $script:GpDmgBusyRetryDelaySeconds * $attempt
+    Write-GpDmgLogLine -LogPath $LogPath -Message ("hdiutil reported 'Resource busy'; retrying in {0}s (attempt {1} of {2})" -f $delay, ($attempt + 1), $script:GpDmgBusyRetryAttempts)
+    Write-Host ("hdiutil reported 'Resource busy'; retrying in {0}s" -f $delay)
+    if ($delay -gt 0) {
+      Start-Sleep -Seconds $delay
     }
   }
-  Write-GpDmgLogLine -LogPath $LogPath -Message ("EXIT {0}" -f $exitCode)
 
   if (($exitCode -ne 0) -and -not $AllowFailure) {
     $detail = [string]::Join(" ", @($output | Select-Object -Last 5))

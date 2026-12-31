@@ -141,6 +141,27 @@ Describe "AppImage theme metadata" {
       $plain["themeId"] | Should -BeNullOrEmpty
     }
 
+    It "dates the report from SOURCE_DATE_EPOCH, and refuses a value that isn't a number" {
+      New-GpTestTheme -ThemesDir $script:runtimeThemes -Name "Plain" -InfoText "{ CFBundleIdentifier = org.example.Plain; }" -SettingsText $null | Out-Null
+      $previous = $env:SOURCE_DATE_EPOCH
+      try {
+        $env:SOURCE_DATE_EPOCH = "1700000000"
+        (New-GpReport)["generatedAt"] | Should -Be "2023-11-14T22:13:20.0000000Z"
+
+        foreach ($value in @("yesterday", "-1", "1.5", "99999999999999")) {
+          $env:SOURCE_DATE_EPOCH = $value
+          { New-GpReport } | Should -Throw "*SOURCE_DATE_EPOCH*"
+        }
+
+        $env:SOURCE_DATE_EPOCH = $null
+        $before = [DateTime]::UtcNow.AddSeconds(-1)
+        $date = [DateTime]::Parse((New-GpReport)["generatedAt"], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        $date | Should -BeGreaterThan $before
+      } finally {
+        $env:SOURCE_DATE_EPOCH = $previous
+      }
+    }
+
     It "keeps a themeInputs entry whose bundle is missing, marked missing, not dropped" {
       $v1 = [ordered]@{ formatVersion = 1; themes = @([ordered]@{ name = "Gone"; stagedPath = "GNUstep/System/Library/Themes/Gone.theme"; source = $null }) }
       $report = New-GpReport -ExistingReport $v1

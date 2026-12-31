@@ -1062,7 +1062,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
         goto cleanup;
     }
 
-    for (i = 0; i < state->config.pathPrependCount; i++) {
+    /* Last to first, so the first entry listed is searched first, as in AppRun. */
+    for (i = state->config.pathPrependCount - 1; i >= 0; i--) {
         if (!GPExpandTokens(state->expandedPathSpec,
                             GP_MAX_PATH,
                             state->config.pathPrepend[i],

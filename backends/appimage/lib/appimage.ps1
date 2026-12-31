@@ -144,13 +144,17 @@ function Set-GpUnixExecutable {
   }
 }
 
+# Escapes a string for use inside a double-quoted sh word. Only \, ", $ and `
+# are special there. String.Replace, not -replace: a regex replacement would
+# need its own escaping, and getting that wrong doubled every backslash.
 function Escape-GpShDoubleQuotedLiteral {
   param(
     [Parameter(Mandatory = $true)]
+    [AllowEmptyString()]
     [string]$Value
   )
 
-  return (($Value -replace "\\", "\\\\") -replace '"', '\"' -replace '\$', '\$' -replace '`', '\`')
+  return $Value.Replace('\', '\\').Replace('"', '\"').Replace('$', '\$').Replace('`', '\`')
 }
 
 function Get-GpAppImageDiagnosticsDocPath {
@@ -242,7 +246,74 @@ function Get-GpAppImageMimeEntries {
     }
   }
 
+  # Desktop entries claim a URL scheme as a MIME type. It isn't a file type, so
+  # it's not Generated: the shared-mime-info package leaves it out.
+  foreach ($scheme in @(Get-GpUrlSchemes -Manifest $Context.Manifest)) {
+    $entries.Add([pscustomobject]@{
+      Kind = "urlScheme"
+      MimeType = "x-scheme-handler/{0}" -f $scheme.Scheme
+      Description = $scheme.Description
+      GlobPattern = $null
+      Generated = $false
+    }) | Out-Null
+  }
+
   return @($entries.ToArray())
+}
+
+# The Exec value's field code. %F gives an app file paths but can't carry its
+# URLs, so an app with both takes %U, and AppRun turns file: URLs into paths.
+function Get-GpAppImageExecFieldCode {
+  param(
+    [Parameter(Mandatory = $true)]
+    [AllowEmptyCollection()]
+    [psobject[]]$MimeEntries
+  )
+
+  $hasSchemes = @($MimeEntries | Where-Object { $_.Kind -eq "urlScheme" }).Count -gt 0
+  $hasFiles = @($MimeEntries | Where-Object { $_.Kind -ne "urlScheme" }).Count -gt 0
+  if ($hasSchemes -and $hasFiles) { return "%U" }
+  if ($hasSchemes) { return "%u" }
+  if ($hasFiles) { return "%F" }
+  return ""
+}
+
+function Get-GpAppImageFileUrlLines {
+  return [string[]]@'
+# Opened from the desktop, files arrive as file: URLs (Exec uses %U). Give the
+# app plain paths, as %F would; every other argument stays as it is.
+gp_decode_url() (
+  LC_ALL=C
+  gp_rest=$1
+  while :; do
+    case "$gp_rest" in
+      *%*) ;;
+      *) printf '%s' "$gp_rest"; break ;;
+    esac
+    printf '%s' "${gp_rest%%\%*}"
+    gp_rest=${gp_rest#*%}
+    case "$gp_rest" in
+      00*) printf '%%' ;;
+      [0-9A-Fa-f][0-9A-Fa-f]*)
+        gp_tail=${gp_rest#??}
+        printf '%b' "\\0$(printf '%03o' "0x${gp_rest%"$gp_tail"}")"
+        gp_rest=$gp_tail
+        ;;
+      *) printf '%%' ;;
+    esac
+  done
+  # Keeps $() from dropping a newline at the end of the path.
+  printf x
+)
+for gp_arg do
+  shift
+  case "$gp_arg" in
+    file:///*) gp_arg="$(gp_decode_url "${gp_arg#file://}")"; gp_arg=${gp_arg%x} ;;
+    file://localhost/*) gp_arg="$(gp_decode_url "${gp_arg#file://localhost}")"; gp_arg=${gp_arg%x} ;;
+  esac
+  set -- "$@" "$gp_arg"
+done
+'@.Replace("`r", "").Split("`n")
 }
 
 function Get-GpAppImageDesktopMimeTypes {
@@ -1387,7 +1458,7 @@ function Convert-GpAppImageValueToShellExpression {
     [string]$Value
   )
 
-  if ($null -eq $Value) {
+  if ([string]::IsNullOrEmpty($Value)) {
     return '""'
   }
 
@@ -1399,11 +1470,13 @@ function Convert-GpAppImageValueToShellExpression {
     "{@userRuntimeDir}" = '${GP_USER_RUNTIME_DIR}'
   }
 
+  # The placeholders hold a NUL, which no sh word can carry, so no text in
+  # the value can be mistaken for one.
   $resolved = [string]$Value
   $placeholders = @{}
   $index = 0
   foreach ($token in $replacements.Keys) {
-    $placeholder = "__GP_TOKEN_{0}__" -f $index
+    $placeholder = "`0GP_TOKEN_{0}`0" -f $index
     $index += 1
     $resolved = $resolved.Replace($token, $placeholder)
     $placeholders[$placeholder] = [string]$replacements[$token]
@@ -1571,7 +1644,7 @@ function Write-GpAppImageDesktopEntry {
   $mimeTypes = @(Get-GpAppImageDesktopMimeTypes -MimeEntries $MimeEntries)
   $categories = [string[]]@($integrations["categories"])
   $comment = if (-not [string]::IsNullOrWhiteSpace($Config.Summary)) { $Config.Summary } else { $Config.Description }
-  $execValue = if ($mimeTypes.Count -gt 0) { "AppRun %F" } else { "AppRun" }
+  $execValue = ("AppRun " + (Get-GpAppImageExecFieldCode -MimeEntries $MimeEntries)).TrimEnd()
   $lines = [System.Collections.Generic.List[string]]::new()
 
   $lines.Add("[Desktop Entry]") | Out-Null
@@ -2001,6 +2074,11 @@ function Write-GpAppImageAppRun {
     $lines.Add('WORKING_DIRECTORY=""') | Out-Null
   } else {
     $lines.Add(("WORKING_DIRECTORY={0}" -f (Convert-GpAppImageStagePathToShellExpression -RelativePath $launch.WorkingDirectory))) | Out-Null
+  }
+  if ((Get-GpAppImageExecFieldCode -MimeEntries @(Get-GpAppImageMimeEntries -Context $Context -Config $Config)) -eq "%U") {
+    foreach ($line in @(Get-GpAppImageFileUrlLines)) {
+      $lines.Add($line) | Out-Null
+    }
   }
   # The cd below would make a relative argument such as Pictures/x.png resolve
   # inside the bundle, so make it absolute against the caller's directory

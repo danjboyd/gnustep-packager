@@ -822,6 +822,25 @@
             "minLength": 1
           }
         },
+        "urlSchemes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scheme"
+            ],
+            "properties": {
+              "scheme": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]+$"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "fileAssociations": {
           "type": "array",
           "items": {
@@ -1100,6 +1119,10 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[A-Fa-f0-9]{64}$"
+                },
                 "toolRoot": {
                   "type": "string",
                   "minLength": 1
@@ -1147,6 +1170,9 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "requireToolchainLibraries": {
+                  "type": "boolean"
+                },
                 "requireLoaderSearchPath": {
                   "type": "boolean"
                 },

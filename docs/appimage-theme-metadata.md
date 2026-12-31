@@ -29,6 +29,26 @@ input that should be there.
   publishes nothing. Whether a release uploads it is up to the app's own
   release step.
 
+### The Report's Date
+
+`generatedAt` in the report inside the AppImage says when the theme
+information was first written, which isn't always when the AppImage was built:
+
+- **Themes only from the stage script:** the date the packager wrote the
+  report, while preparing the AppDir.
+- **`themeInputs`:** the date provisioning wrote its formatVersion 1 report.
+  The packaged report keeps that date. When a later build reuses the staged
+  themes, it keeps the original date too.
+
+So packaging the same staged formatVersion 1 report again gives the same date.
+
+`SOURCE_DATE_EPOCH` replaces the current time only when a date is first
+written. It doesn't change the date in a report that is already staged. To have
+the report use it, start from a clean stage and set it before theme
+provisioning runs. This covers the report's date only: other inputs can still
+make two AppImages differ. The sidecar's own `generatedAt` is always the time
+it was written.
+
 ## Sidecar Fields
 
 ```jsonc

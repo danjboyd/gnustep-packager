@@ -216,6 +216,46 @@ function Write-GpMsiBundledFonts {
   return @($notices.ToArray())
 }
 
+# WiX releases this packager knows the SHA-256 of. WiX 3 publishes none.
+$script:GpMsiKnownWixDownloads = @{
+  "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip" = "2c1888d5d1dba377fc7fa14444cf556963747ff9a0a289a3599cf09da03b9e2e"
+}
+
+# The SHA-256 the WiX zip must have: backends.msi.wix.sha256, or the known one
+# for downloadUrl. Empty when neither is there.
+function Get-GpMsiWixSha256 {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$WixConfig
+  )
+
+  $configured = if ($WixConfig.Contains("sha256")) { ([string]$WixConfig["sha256"]).Trim().ToLowerInvariant() } else { "" }
+  if ($configured) {
+    if ($configured -notmatch '\A[0-9a-f]{64}\z') {
+      throw "backends.msi.wix.sha256 must be 64 hexadecimal digits, not '$configured'."
+    }
+    return $configured
+  }
+  return [string]$script:GpMsiKnownWixDownloads[[string]$WixConfig["downloadUrl"]]
+}
+
+function Assert-GpMsiWixDownload {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sha256,
+    [Parameter(Mandatory = $true)][string]$Uri
+  )
+
+  if (-not $Sha256) {
+    return
+  }
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+  if ($actual -ne $Sha256) {
+    Remove-Item -Force -LiteralPath $Path
+    throw "The WiX download from $Uri has SHA-256 $actual, not the expected $Sha256. It was deleted and not used. For another WiX version, set backends.msi.wix.sha256 too."
+  }
+}
+
 function Get-GpMsiConfig {
   param(
     [Parameter(Mandatory = $true)]
@@ -320,6 +360,7 @@ function Get-GpMsiConfig {
     FallbackRuntimeRoot = [string]$backend["fallbackRuntimeRoot"]
     RuntimeSearchRoots = [string[]]@($backend["runtimeSearchRoots"])
     RequireLoaderSearchPath = [bool]$(if ($backend["validation"] -is [System.Collections.IDictionary] -and $backend["validation"].Contains("requireLoaderSearchPath")) { $backend["validation"]["requireLoaderSearchPath"] } else { $false })
+    RequireToolchainLibraries = [bool]$(if ($backend["validation"] -is [System.Collections.IDictionary] -and $backend["validation"].Contains("requireToolchainLibraries")) { $backend["validation"]["requireToolchainLibraries"] } else { $false })
     UnresolvedDependencyPolicy = [string]$backend["unresolvedDependencyPolicy"]
     IgnoredRuntimeDependencies = [string[]]@($backend["ignoredRuntimeDependencies"])
     ArtifactPlan = $artifactPlan
@@ -332,9 +373,11 @@ function Get-GpMsiConfig {
     RuntimeSeedPaths = [string[]]@($payload["runtimeSeedPaths"])
     BundledFonts = @($bundledFonts)
     FileAssociations = @($(if ($integrations -and $integrations.Contains("fileAssociations")) { $integrations["fileAssociations"] }))
+    UrlSchemes = @(Get-GpUrlSchemes -Manifest $manifest)
     WixToolRoot = $wixToolRoot
     WixVersion = [string]$wixConfig["version"]
     WixDownloadUrl = [string]$wixConfig["downloadUrl"]
+    WixSha256 = Get-GpMsiWixSha256 -WixConfig $wixConfig
     WixSkipValidation = [bool]$wixConfig["skipValidation"]
     WixSuppressedIces = [string[]]@($wixConfig["suppressedIces"])
     SigningEnabled = [bool]$signingConfig["enabled"]
@@ -1141,6 +1184,47 @@ function Get-GpMsiRuntimeClosureAnalysis {
   }
 }
 
+# Reports GNUstep runtime libraries in the install tree that aren't
+# byte-identical to the toolchain's (Get-GpPayloadForeignToolchainLibraries):
+# a stale gnustep-base-1_31.dll beside 1_32 after a GNUstep update, or a copy
+# from an older stage. Needs the gnustep-cli-new root (GP_GNUSTEP_CLI_ROOT);
+# does nothing without it. Warns, or throws with
+# backends.msi.validation.requireToolchainLibraries.
+function Assert-GpMsiToolchainLibraries {
+  param(
+    [Parameter(Mandatory = $true)][psobject]$Config,
+    [Parameter(Mandatory = $true)][string]$InstallRoot,
+    [string]$ToolchainRoot,
+    [string]$LogPath
+  )
+
+  if ([string]::IsNullOrWhiteSpace($ToolchainRoot) -or -not (Test-Path -LiteralPath $ToolchainRoot -PathType Container)) {
+    return [string[]]@()
+  }
+  $require = [bool]($Config.PSObject.Properties["RequireToolchainLibraries"] -and $Config.RequireToolchainLibraries)
+  $records = @(Get-GpPayloadForeignToolchainLibraries -ToolchainRoot $ToolchainRoot -PayloadRoot $InstallRoot)
+  if ($LogPath) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("GNUstep library check (against {0}): {1} issue(s){2}" -f $ToolchainRoot, $records.Count, $(if ($records.Count -gt 0 -and -not $require) { "; warning only (set backends.msi.validation.requireToolchainLibraries to fail)" } else { "" }))
+  }
+  $lines = @(
+    foreach ($record in $records) {
+      if ($record.Reason -eq "not-in-toolchain") {
+        "{0} is not in the toolchain the app was built with (sha256 {1}); a leftover from another GNUstep version?" -f $record.RelativePath, $record.Sha256
+      } else {
+        "{0} differs from the toolchain's copy (payload sha256 {1}; toolchain {2})" -f $record.RelativePath, $record.Sha256, $record.ToolchainSha256
+      }
+    }
+  )
+  foreach ($line in $lines) {
+    if ($LogPath) { Write-GpMsiLogLine -LogPath $LogPath -Message ("{0} {1}" -f $(if ($require) { "ERROR" } else { "WARNING" }), $line) }
+    if (-not $require) { Write-Warning ("MSI: {0}" -f $line) }
+  }
+  if ($require -and $lines.Count -gt 0) {
+    throw ("MSI GNUstep library check: {0} librar(ies) in the install tree are not the toolchain's. Stage them from {1}, and clear the stage of older GNUstep versions. {2}" -f $lines.Count, $ToolchainRoot, [string]::Join(" | ", $lines))
+  }
+  return [string[]]$lines
+}
+
 # Reports DLLs the closure found in the install tree but outside the
 # directories Windows searches (Get-GpMsiLoaderSearchDirectories). The app
 # would fail to start with "The code execution cannot proceed because X.dll
@@ -1888,6 +1972,7 @@ function Prepare-GpMsiInstallTree {
     -IgnoredDependencies @($Config.IgnoredRuntimeDependencies)
   Assert-GpMsiRuntimeClosurePolicy -Config $Config -RuntimeClosure $runtimeClosure -LogPath $LogPath
   Assert-GpMsiLoaderSearchPath -Config $Config -Analysis $runtimeClosureAnalysis -LogPath $LogPath | Out-Null
+  Assert-GpMsiToolchainLibraries -Config $Config -InstallRoot $WorkPaths.InstallRoot -ToolchainRoot $env:GP_GNUSTEP_CLI_ROOT -LogPath $LogPath | Out-Null
   foreach ($line in @(Get-GpMsiMissingDependencySummaryLines -Analysis $runtimeClosureAnalysis)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message $line
   }
@@ -1942,6 +2027,10 @@ function Ensure-GpWixTools {
   Ensure-GpDirectory -Path $WorkPaths.DownloadRoot | Out-Null
   $zipPath = Join-Path $WorkPaths.DownloadRoot ("wix-{0}.zip" -f $Config.WixVersion)
   Save-GpDownload -Uri $Config.WixDownloadUrl -Path $zipPath
+  Assert-GpMsiWixDownload -Path $zipPath -Sha256 $Config.WixSha256 -Uri $Config.WixDownloadUrl
+  if (-not $Config.WixSha256) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message "WiX download not checked: backends.msi.wix.sha256 isn't set for this downloadUrl"
+  }
   Expand-Archive -Path $zipPath -DestinationPath $Config.WixToolRoot -Force
 
   $heat = Resolve-Tool -toolName "heat.exe"
@@ -2158,6 +2247,48 @@ function Get-GpMsiOpenWithRegistration {
   }
 }
 
+function Get-GpMsiUrlSchemeRegistration {
+  param(
+    [Parameter(Mandatory = $true)]
+    [psobject]$Config
+  )
+
+  $schemes = @($Config.UrlSchemes)
+  if ($schemes.Count -eq 0) {
+    return [pscustomobject]@{ RegistrationXml = ""; ComponentRefXml = "" }
+  }
+
+  # Windows starts the launcher with the whole URL as its one argument, which
+  # the launcher passes to the app unchanged. Uninstall removes the keys.
+  $root = if ($Config.InstallScope -eq "perMachine") { "HKLM" } else { "HKCU" }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  function Add-Value([string]$Key, [string]$Name, [string]$Value, [switch]$KeyPath) {
+    $nameAttribute = if ($Name) { ' Name="{0}"' -f (Escape-GpXmlText -Value $Name) } else { "" }
+    $keyPathAttribute = if ($KeyPath) { ' KeyPath="yes"' } else { "" }
+    $lines.Add(('        <RegistryValue Root="{0}" Key="{1}"{2} Type="string" Value="{3}"{4} />' -f $root, (Escape-GpXmlText -Value $Key), $nameAttribute, $(if ($Value) { Escape-GpXmlText -Value $Value } else { "" }), $keyPathAttribute)) | Out-Null
+  }
+
+  $lines.Add('    <DirectoryRef Id="INSTALLDIR">') | Out-Null
+  $lines.Add(('      <Component Id="UrlSchemeRegistration" Guid="{0}">' -f ([guid]::NewGuid().ToString()))) | Out-Null
+  $first = $true
+  foreach ($entry in $schemes) {
+    $key = "Software\Classes\{0}" -f $entry.Scheme
+    $description = if ([string]::IsNullOrWhiteSpace($entry.Description)) { [string]$Config.ProductName } else { $entry.Description }
+    Add-Value -Key $key -Value ("URL:{0}" -f (ConvertTo-GpMsiFormattedLiteral -Value $description)) -KeyPath:$first
+    Add-Value -Key $key -Name "URL Protocol" -Value ""
+    Add-Value -Key "$key\DefaultIcon" -Value ("[INSTALLDIR]{0},0" -f $Config.LauncherFileName)
+    Add-Value -Key "$key\shell\open\command" -Value ('"[INSTALLDIR]{0}" "%1"' -f $Config.LauncherFileName)
+    $first = $false
+  }
+  $lines.Add('      </Component>') | Out-Null
+  $lines.Add('    </DirectoryRef>') | Out-Null
+
+  return [pscustomobject]@{
+    RegistrationXml = ($lines -join "`r`n")
+    ComponentRefXml = '      <ComponentRef Id="UrlSchemeRegistration" />'
+  }
+}
+
 function Write-GpMsiSources {
   param(
     [Parameter(Mandatory = $true)]
@@ -2202,6 +2333,11 @@ function Write-GpMsiSources {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Listed under Open with for {0}" -f ($openWith.Extensions -join ", "))
   }
 
+  $urlSchemes = Get-GpMsiUrlSchemeRegistration -Config $Config
+  if (@($Config.UrlSchemes).Count -gt 0) {
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Opens links that start with {0}" -f (@($Config.UrlSchemes | ForEach-Object { $_.Scheme + ":" }) -join ", "))
+  }
+
   $productIconXml = Get-GpMsiProductIconXml -IconPath (Resolve-GpMsiIconSourcePath -Config $Config)
   if (-not [string]::IsNullOrEmpty($productIconXml)) {
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed apps shows the icon from {0}" -f $Config.IconRelativePath)
@@ -2227,6 +2363,8 @@ function Write-GpMsiSources {
     "__STOP_RUNTIME_DAEMONS__" = $stopDaemonsXml
     "__OPEN_WITH_REGISTRATION__" = $openWith.RegistrationXml
     "__OPEN_WITH_COMPONENT_REF__" = $openWith.ComponentRefXml
+    "__URL_SCHEME_REGISTRATION__" = $urlSchemes.RegistrationXml
+    "__URL_SCHEME_COMPONENT_REF__" = $urlSchemes.ComponentRefXml
     "__PRODUCT_ICON__" = $productIconXml
     "__INSTALL_SCOPE_GUARD__" = Get-GpMsiInstallScopeGuardXml -Config $Config
   }

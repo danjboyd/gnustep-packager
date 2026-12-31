@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+### Upgrading
+Change `@v0.1.32` to `@v0.1.33` in your `uses:` lines. An MSI whose manifest
+lists more than one `launch.pathPrepend` folder, with the same program or DLL
+name in several of them, now finds the first folder's copy instead of the
+last's. To keep the old result, reverse the list. See
+[docs/msi-launcher-design.md](docs/msi-launcher-design.md#path-order).
+
+### Changed
+- MSI: the launcher searches `launch.pathPrepend` folders in the order listed,
+  as the AppImage does. The last one listed was searched first before.
+- The theme report inside the package takes its `generatedAt` date from
+  `SOURCE_DATE_EPOCH` when that is set, for AppImages meant to be
+  reproducible. Files beside the package keep the real time.
+- `scripts/run-gui-isolated.sh` runs openbox on its private display when it's
+  installed, so windows get the keyboard focus as on a desktop. Without it,
+  the script says so.
+
+### Added
+- `integrations.urlSchemes` makes an app open links with its own URL scheme
+  (`myapp://...`): the MSI registers the scheme for its install scope, and the
+  AppImage's desktop entry declares it. The URL is the app's launch argument.
+- MSI packaging checks the GNUstep runtime libraries in the install tree
+  against the gnustep-cli-new toolchain the app was built with
+  (`GP_GNUSTEP_CLI_ROOT`). A `gnustep-base`, `gnustep-gui`, back bundle or
+  `libobjc` library that the root doesn't have, or that differs from the
+  root's copy, is a warning, for example a `gnustep-base-1_31.dll` left beside
+  `gnustep-base-1_32.dll` after MSYS2's GNUstep 1.32/0.33 update. Set
+  `backends.msi.validation.requireToolchainLibraries: true` to fail instead.
+- Provenance (`gnustepVersions.packages`) records the MSYS2 GNUstep package
+  versions from a Windows root's pacman database, so an MSI says which build
+  of a release it shipped (MSYS2's `1.31.1-9` or gnustep-cli-new's
+  `1.31.1-10.5`). A Windows component inventory that says `TBD` no longer
+  counts as built from source.
+- An MSI now has the licence texts of giflib, gmp, gnutls, libidn2, libxslt,
+  nettle and p11-kit, whose MSYS2 packages ship none. The packager carries
+  them, unchanged from each project's source release (`licenses/msys2`).
+- MSI: the WiX zip the packager downloads must have the expected SHA-256. For
+  another WiX, set `backends.msi.wix.sha256` with `downloadUrl`.
+
+### Fixed
+- AppImage: a backslash in an `environment` value, a launch argument or an
+  app default written into AppRun reached the app doubled (`C:\a` became
+  `C:\\a`), and a string app default holding a `"` was never seeded,
+  because `defaults write` refused the broken literal. An empty `environment`
+  value no longer stops the build, and text such as `__GP_TOKEN_0__` in a
+  value is no longer replaced with an AppRun root variable.
+- DMG: an `hdiutil` call that fails with "Resource busy" is retried up to
+  three more times, waiting 5, 10 and 15 seconds, and each retry is logged.
+  The disk-image service on hosted macOS runners sometimes still holds an
+  earlier image, and that failed a build that would have passed a moment later.
+  Other `hdiutil` errors still fail at once.
+- On Windows, an update whose download path is longer than Windows allows says
+  that. It said the folder could not be created before.
+
 ## v0.1.32
 
 ### Upgrading
@@ -42,8 +96,8 @@ v0.1.30's provenance file doesn't name the launcher.
   and which from `workingDirectory`.
 
 ### Known limits
-- GNUstep's `gdnc` can keep running after an AppImage closes, which keeps the
-  file mounted. The next start uses the same `gdnc`.
+- GNUstep's `gdnc` stays for about 15 seconds after an AppImage closes, then
+  quits by itself. If the app starts again before that, it uses the same one.
 
 ## v0.1.30
 
@@ -234,6 +288,12 @@ change, but some checks are stricter. Before you upgrade, check these:
   `core.ps1` dot-sources the new file, so callers still load `core.ps1` alone.
   [docs/core-library-layout.md](docs/core-library-layout.md) has the plan for
   the rest of the split.
+- MSI: the launcher now searches `launch.pathPrepend` folders in the order
+  listed, as the AppImage does. Before, the last one listed was searched first.
+  **Compatibility:** this matters only if a manifest lists more than one folder
+  and the same program or DLL is in several of them. Such a package now finds
+  the first folder's copy; to keep the old result, reverse the list. See
+  [docs/msi-launcher-design.md](docs/msi-launcher-design.md#path-order).
 
 ### Fixed
 

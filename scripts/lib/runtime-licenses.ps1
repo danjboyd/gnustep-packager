@@ -296,6 +296,28 @@ function Select-GpUncoveredLibraryNames {
 # libraries no package has (Missing), those whose package has no licence file
 # (WithoutText), and for the provenance file every library with the package it
 # is from (Libraries).
+# The licence texts this repository has for an MSYS2 package that ships none
+# (licenses/msys2), and the version of the project they are from. $null when
+# there are none.
+function Get-GpSuppliedMsys2Licenses {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Package,
+    [string]$Root = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "licenses/msys2")
+  )
+
+  $name = $Package -replace '^mingw-w64-(?:(?:clang|ucrt)-)?(?:x86_64|aarch64|i686)-', ''
+  $directory = Join-Path $Root $name
+  if ($name -eq $Package -or -not (Test-Path -LiteralPath $directory -PathType Container)) {
+    return $null
+  }
+  $versions = Get-Content -Raw -LiteralPath (Join-Path $Root "versions.json") | ConvertFrom-Json -AsHashtable
+  return [pscustomobject]@{
+    Files = [string[]]@(Get-ChildItem -LiteralPath $directory -File | Sort-Object -Property Name | ForEach-Object { $_.FullName })
+    Version = [string]$versions[$name]
+  }
+}
+
 function Copy-GpRuntimeLibraryLicenses {
   param(
     [Parameter(Mandatory = $true)]
@@ -372,8 +394,14 @@ function Copy-GpRuntimeLibraryLicenses {
       $missing.Add($library.Name) | Out-Null
       continue
     }
+    if ($Platform -eq "windows" -and @($owner.Files).Count -eq 0) {
+      $supplied = Get-GpSuppliedMsys2Licenses -Package $owner.Package
+      if ($null -ne $supplied) {
+        $owner = [pscustomobject]@{ Package = $owner.Package; Origin = $owner.Origin; Detail = $owner.Detail; Files = $supplied.Files; SuppliedVersion = $supplied.Version }
+      }
+    }
     if (-not $owned.Contains($owner.Package)) {
-      $owned[$owner.Package] = [pscustomobject]@{ Libraries = [System.Collections.Generic.List[string]]::new(); Origin = $owner.Origin; Detail = $owner.Detail; Files = $owner.Files }
+      $owned[$owner.Package] = [pscustomobject]@{ Libraries = [System.Collections.Generic.List[string]]::new(); Origin = $owner.Origin; Detail = $owner.Detail; Files = $owner.Files; SuppliedVersion = $(if ($owner.PSObject.Properties["SuppliedVersion"]) { $owner.SuppliedVersion } else { $null }) }
     }
     $owned[$owner.Package].Libraries.Add($library.Name) | Out-Null
   }
@@ -424,6 +452,9 @@ function Copy-GpRuntimeLibraryLicenses {
       "installed" { "Installed package that provided $provided" }
       "toolchain" { "GNUstep toolchain, which provided $provided and these licence texts" }
       default { "Provides $provided. The licence texts are from version $($detail.Version), which may differ from the bundled one" }
+    }
+    if ($null -ne $owned[$package].SuppliedVersion) {
+      $source = "Provides $provided. MSYS2's package has no licence texts; these are from the project's $($owned[$package].SuppliedVersion) source release"
     }
     $entries.Add([pscustomobject]@{
       Name = $plainName
