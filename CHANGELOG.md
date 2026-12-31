@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- `collect-sources.ps1` collects the source of a Windows toolchain's GNUstep
+  libraries, libobjc2 and libdispatch when they are MSYS2's own unchanged
+  builds. It listed them all as missing before. Build the package with this
+  version first: its provenance file records this as `msys2Build`.
+
 ## v0.1.31
 
 ### Upgrading

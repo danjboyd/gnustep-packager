@@ -10,7 +10,7 @@ in it, and which libraries it has no source for.
 
 Sources come from MSYS2 (Windows), Launchpad (Ubuntu), snapshot.debian.org
 (Debian) and GitHub (the launcher). They don't have what gnustep-cli-new builds
-itself: that toolchain's GNUstep libraries are listed as missing.
+or patches itself: those GNUstep libraries are listed as missing.
 
 .PARAMETER Provenance
 The <artifact>.provenance.json files. One archive can cover several packages.
@@ -39,8 +39,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib/core.ps1")
 
-# Built by gnustep-cli-new, or rebuilt with patches under MSYS2's own version
-# number, so the source of that version is not theirs.
+# A toolchain may have built these itself, or with its own patches under MSYS2's
+# version number. Then the source of that version is not theirs, so they need
+# the provenance file's word that the library is MSYS2's own build.
 $toolchainBuilds = '^(mingw-w64-)?(gnustep-|libobjc2|libdispatch)'
 
 function Get-GpJsonFromUrl {
@@ -125,7 +126,7 @@ try {
       $package = [string]$library["sourcePackage"]
       if (-not $package) {
         $missing.Add("$file in $artifact`: the build found no package it is from") | Out-Null
-      } elseif ($library["origin"] -eq "toolchain" -and $package -match $toolchainBuilds) {
+      } elseif ($library["origin"] -eq "toolchain" -and $package -match $toolchainBuilds -and $library["msys2Build"] -ne $true) {
         $missing.Add("$file in $artifact`: from the GNUstep toolchain, which may have built it with its own patches") | Out-Null
       } elseif ($distribution -notin @("msys2", "ubuntu", "debian")) {
         $missing.Add("$file in $artifact`: no known source site for '$distribution'") | Out-Null
