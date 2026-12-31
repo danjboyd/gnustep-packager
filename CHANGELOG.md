@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.1.32
+
+### Upgrading
+Change `@v0.1.31` to `@v0.1.32` in your `uses:` lines. No manifest has to
+change. On Windows, users whose temporary folder's path has a non-ASCII letter
+have to install your first release with this version by hand: the installed
+version's own helper does the updating, and theirs can't start.
+
 ### Fixed
 - `collect-sources.ps1` collects the source of a Windows toolchain's GNUstep
   libraries, libobjc2 and libdispatch when they are MSYS2's own unchanged
