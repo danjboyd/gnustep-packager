@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.33
+
 ### Upgrading
 Change `@v0.1.32` to `@v0.1.33` in your `uses:` lines. An MSI whose manifest
 lists more than one `launch.pathPrepend` folder, with the same program or DLL
