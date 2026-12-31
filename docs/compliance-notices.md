@@ -41,6 +41,10 @@ needed.
 - On Windows, a DLL that is no package's own copy, or whose package has no
   licence file, gets the texts of a package that has a DLL of the same name.
   The notice says so.
+- MSYS2's giflib, gmp, gnutls, libidn2, libxslt, nettle and p11-kit packages
+  have no licence files. The packager carries those texts itself, from each
+  project's source release ([licenses/msys2](../licenses/README.md)), and the
+  notice says so.
 - That package's licence files go to `metadata/licenses/runtime/<package>/`
   (under your `payload.metadataRoot`), and `THIRD-PARTY-NOTICES.txt` lists the
   package. Debian's copyright files refer to longer texts, which go to

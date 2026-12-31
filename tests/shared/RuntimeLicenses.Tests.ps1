@@ -155,6 +155,35 @@ Describe "Licence texts of runtime libraries" {
     $result.WithoutText | Should -Be @("libgnutls-30.dll")
   }
 
+  It "uses this repository's copy for an MSYS2 package known to ship no licence files" {
+    foreach ($name in @("libgnutls-30.dll", "libsilent-1.dll")) {
+      New-GpLicenseTestFile -Path (Join-Path $script:system "clang64/bin/$name") -Text "installed $name"
+      New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/$name") -Text "installed $name"
+    }
+    New-GpLicenseTestPackage -Root $script:system -Name "mingw-w64-clang-x86_64-gnutls" -Version "3.8.13-3" -Files @("clang64/bin/libgnutls-30.dll")
+    New-GpLicenseTestPackage -Root $script:system -Name "mingw-w64-clang-x86_64-silent" -Version "1-1" -Files @("clang64/bin/libsilent-1.dll")
+    Mock Get-GpMsys2PacmanPath { Join-Path $script:system "usr/bin/pacman.exe" }
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows" -ToolchainRoot ""
+
+    @($result.Entries).Name | Should -Be @("mingw-w64-clang-x86_64-gnutls")
+    $result.Entries[0].Version | Should -Be "3.8.13-3"
+    $result.Entries[0].Source | Should -Match "libgnutls-30.dll\. MSYS2's package has no licence texts; these are from the project's [0-9.]+ source release"
+    $supplied = Join-Path $script:repoRoot "licenses/msys2/gnutls"
+    $copied = Join-Path $script:package "licenses/runtime/mingw-w64-clang-x86_64-gnutls"
+    @(Get-ChildItem -LiteralPath $copied).Name | Sort-Object | Should -Be @("COPYING", "COPYING.LESSERv2")
+    foreach ($name in @("COPYING", "COPYING.LESSERv2")) {
+      (Get-FileHash -LiteralPath (Join-Path $copied $name)).Hash | Should -Be (Get-FileHash -LiteralPath (Join-Path $supplied $name)).Hash
+    }
+    $result.WithoutText | Should -Be @("libsilent-1.dll")
+  }
+
+  It "has a source version for each package whose licence files it carries" {
+    $folder = Join-Path $script:repoRoot "licenses/msys2"
+    $versions = Get-Content -Raw -LiteralPath (Join-Path $folder "versions.json") | ConvertFrom-Json -AsHashtable
+    @($versions.Keys | Sort-Object) | Should -Be @(Get-ChildItem -LiteralPath $folder -Directory | ForEach-Object { $_.Name } | Sort-Object)
+  }
+
   It "leaves the libraries a notice covers out of the warning" {
     foreach ($name in @("libobjc.so.4.6", "libdispatch.so", "libBlocksRuntime.so", "libgsperf.so.0", "libGPUpdaterUI.so.0.1", "libdispatcher.so.1")) {
       New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/lib/$name") -Text $name

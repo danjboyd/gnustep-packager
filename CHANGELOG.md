@@ -35,6 +35,9 @@ last's. To keep the old result, reverse the list. See
   of a release it shipped (MSYS2's `1.31.1-9` or gnustep-cli-new's
   `1.31.1-10.5`). A Windows component inventory that says `TBD` no longer
   counts as built from source.
+- An MSI now has the licence texts of giflib, gmp, gnutls, libidn2, libxslt,
+  nettle and p11-kit, whose MSYS2 packages ship none. The packager carries
+  them, unchanged from each project's source release (`licenses/msys2`).
 - MSI: the WiX zip the packager downloads must have the expected SHA-256. For
   another WiX, set `backends.msi.wix.sha256` with `downloadUrl`.
 
@@ -50,6 +53,8 @@ last's. To keep the old result, reverse the list. See
   The disk-image service on hosted macOS runners sometimes still holds an
   earlier image, and that failed a build that would have passed a moment later.
   Other `hdiutil` errors still fail at once.
+- On Windows, an update whose download path is longer than Windows allows says
+  that. It said the folder could not be created before.
 
 ## v0.1.32
 

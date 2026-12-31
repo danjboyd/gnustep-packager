@@ -458,6 +458,17 @@ Describe "Updater helper runtime" {
     Assert-GpEqual -Actual $result.State["status"] -Expected "readyToApply" -Message "The download should be hashed and prepared ($(Get-GpTestStateError -State $result.State))."
   }
 
+  It "says so when the download's path is too long for Windows" -Skip:(-not $IsWindows) {
+    if ($null -eq $script:helperPath) {
+      Set-ItResult -Skipped -Because "GP_UPDATE_HELPER_PATH is not set and the helper can't be built here"
+      return
+    }
+
+    $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -WorkingFolder ("a" * 240)
+    $result.State["status"] | Should -Not -Be "readyToApply"
+    Get-GpTestStateError -State $result.State | Should -Match "too long for Windows"
+  }
+
   # Windows gives main() its arguments in the ANSI code page. That has the
   # first folder's letters, in other bytes than UTF-8, but not the second's.
   It "reads its plan and writes its state in a folder with a non-ASCII name: <Name>" -TestCases @(
