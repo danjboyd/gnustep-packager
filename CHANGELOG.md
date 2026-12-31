@@ -2,12 +2,28 @@
 
 ## Unreleased
 
+## v0.1.30
+
+### Upgrading
+Change `@v0.1.29` to `@v0.1.30` in your `uses:` lines. No manifest has to
+change. A source archive needs packages built with this version.
+
 ### Added
 - The provenance file lists every bundled library under `runtimeLibraries`,
   with its hash and the exact source package it was built from, if known.
 - `scripts/collect-sources.ps1` puts the source code of a release's bundled
   libraries in one archive to publish beside it. See
   `docs/compliance-notices.md`.
+
+### Changed
+- Downloads name `gnustep-packager` as the program asking. Some sites refuse a
+  request without a name.
+
+### Known limits
+- `collect-sources.ps1` lists the GNUstep libraries of a gnustep-cli-new
+  toolchain as missing, because their source can carry patches. Add it yourself
+  for now.
+- It doesn't cover DMGs.
 
 ## v0.1.29
 
