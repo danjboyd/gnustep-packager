@@ -31,26 +31,26 @@ The MSI and AppImage backends add the licence texts of the third-party
 libraries your stage step copied from the build machine. No manifest entry is
 needed.
 
-- Each `.dll` or `.so` in the package is matched to the installed package that
-  owns it: with `pacman` on Windows (MSYS2), and with `dpkg` on Debian and
-  Ubuntu.
+- Each `.dll` or `.so` in the package is matched to the package that owns it. On
+  Windows that comes from the package databases of the installed MSYS2 and of
+  the GNUstep toolchain, which is made of MSYS2's packages. On Debian and
+  Ubuntu it comes from `dpkg`.
 - On Linux the file has to be the installed one. A stripped or relinked copy
   still counts, if it has a build ID.
-- On Windows most libraries come from the GNUstep toolchain, which has MSYS2's
-  packages in versions of its own. The toolchain's licence files are used for
-  its copies. For any other build of a library, the texts are those of the
-  installed package that has a DLL of the same name, and the notice says so.
+- On Windows, a DLL that is no package's own copy, or whose package has no
+  licence file, gets the texts of a package that has a DLL of the same name.
+  The notice says so.
 - That package's licence files go to `metadata/licenses/runtime/<package>/`
   (under your `payload.metadataRoot`), and `THIRD-PARTY-NOTICES.txt` lists the
   package. Debian's copyright files refer to longer texts, which go to
   `metadata/licenses/runtime/common-licenses/`.
 - Libraries with no match, and those whose package has no licence file, are
   listed in a warning, which doesn't fail the build. They include your own
-  libraries, those from a toolchain that no package owns, and all of them on a
-  build machine without `pacman` or `dpkg`.
+  libraries, and those from a toolchain that no package owns.
   Stage their licence files and list them in `compliance.runtimeNotices`,
-  unless your notices already cover them. A library named like a notice or its
-  file, such as `WinUITheme.dll` and `WinUITheme.txt`, isn't in the warning.
+  unless your notices already cover them. A notice takes a library out of the
+  warning if its name, or its file's, is the library's: `WinUITheme.txt` for
+  `WinUITheme.dll`, `libobjc.txt` for `libobjc.so.4.6`.
 
 This covers the licence texts only. Some licences ask for more, such as access
 to the source, and that stays with you. The DMG backend doesn't do this.

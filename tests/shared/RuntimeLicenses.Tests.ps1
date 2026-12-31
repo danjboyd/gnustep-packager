@@ -11,6 +11,14 @@ Describe "Licence texts of runtime libraries" {
       Ensure-GpDirectory -Path (Split-Path -Parent $Path) | Out-Null
       [System.IO.File]::WriteAllText($Path, $Text)
     }
+
+    # A package as pacman's database records it.
+    function New-GpLicenseTestPackage {
+      param([string]$Root, [string]$Name, [string]$Version, [string[]]$Files, [string]$Extra = "")
+      $directory = Join-Path $Root "var/lib/pacman/local/$Name-$Version"
+      New-GpLicenseTestFile -Path (Join-Path $directory "desc") -Text "%NAME%`n$Name`n`n%VERSION%`n$Version`n`n$Extra"
+      New-GpLicenseTestFile -Path (Join-Path $directory "files") -Text ("%FILES%`nclang64/`nclang64/bin/`n" + [string]::Join("`n", $Files) + "`n`n%BACKUP%`netc/a.conf`tabc`n")
+    }
   }
 
   BeforeEach {
@@ -29,68 +37,84 @@ Describe "Licence texts of runtime libraries" {
       New-GpLicenseTestFile -Path (Join-Path $clang "bin/$name") -Text "installed $name"
       New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/$name") -Text "installed $name"
     }
-    # The toolchain's copies are other versions than the installed ones.
-    $toolchain = Join-Path $script:root "toolchain"
-    New-GpLicenseTestFile -Path (Join-Path $clang "bin/libpng16-16.dll") -Text "installed libpng"
-    New-GpLicenseTestFile -Path (Join-Path $clang "share/licenses/libpng/LICENSE") -Text "installed libpng terms"
-    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/bin/libpng16-16.dll") -Text "toolchain libpng"
-    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/share/licenses/libpng/LICENSE") -Text "toolchain libpng terms"
-    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libpng16-16.dll") -Text "toolchain libpng"
-    # Neither has these.
-    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/WinUITheme.dll") -Text "a theme"
-    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libicudt78.dll") -Text "ICU"
-    # The same name as an installed DLL, but another build of it.
-    New-GpLicenseTestFile -Path (Join-Path $clang "bin/zlib1.dll") -Text "installed zlib1.dll"
-    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/zlib1.dll") -Text "the app's own build"
     New-GpLicenseTestFile -Path (Join-Path $clang "share/licenses/cairo/COPYING") -Text "cairo terms"
     New-GpLicenseTestFile -Path (Join-Path $clang "share/licenses/cairo/extra/COPYING") -Text "cairo extra terms"
     New-GpLicenseTestFile -Path (Join-Path $clang "share/doc/gmp/COPYING.LESSER") -Text "gmp terms"
     New-GpLicenseTestFile -Path (Join-Path $clang "share/licenses/zlib/LICENSE") -Text "zlib terms"
-
+    # The same name as an installed DLL, but another build of it.
+    New-GpLicenseTestFile -Path (Join-Path $clang "bin/zlib1.dll") -Text "installed zlib1.dll"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/zlib1.dll") -Text "the app's own build"
+    # No package has these; the first is covered by a declared notice.
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/WinUITheme.dll") -Text "a theme"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/libown-1.dll") -Text "the app's own library"
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-cairo" -Version "1.18.4-4" -Extra "%URL%`nhttps://cairographics.org/`n`n%LICENSE%`nspdx:LGPL-2.1-or-later OR MPL-1.1`n" -Files @("clang64/bin/libcairo-2.dll", "clang64/share/licenses/cairo/", "clang64/share/licenses/cairo/COPYING", "clang64/share/licenses/cairo/extra/COPYING")
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-gmp" -Version "6.3.0-2" -Extra "%URL%`n`n%LICENSE%`nLGPL3`nGPL`n" -Files @("clang64/bin/libgmp-10.dll", "clang64/share/doc/gmp/COPYING.LESSER", "clang64/share/doc/gmp/manual.txt")
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-silent" -Version "1-1" -Files @("clang64/bin/libsilent-1.dll")
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-zlib" -Version "1.4-4" -Files @("clang64/bin/zlib1.dll", "clang64/share/licenses/zlib/LICENSE")
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-unused" -Version "1-1" -Files @("clang64/bin/libunused.dll", "clang64/share/licenses/unused/COPYING")
     Mock Get-GpMsys2PacmanPath { Join-Path $script:system "usr/bin/pacman.exe" }
-    Mock Invoke-GpPackageQuery {
-      if ($ArgumentList[0] -eq "-Ql") {
-        return @(
-          "clang-cairo /clang64/bin/", "clang-cairo /clang64/bin/libcairo-2.dll",
-          "clang-cairo /clang64/share/licenses/cairo/", "clang-cairo /clang64/share/licenses/cairo/COPYING", "clang-cairo /clang64/share/licenses/cairo/extra/COPYING",
-          "clang-gmp /clang64/bin/libgmp-10.dll", "clang-gmp /clang64/share/doc/gmp/COPYING.LESSER", "clang-gmp /clang64/share/doc/gmp/manual.txt",
-          "clang-silent /clang64/bin/libsilent-1.dll",
-          "clang-libpng /clang64/bin/libpng16-16.dll", "clang-libpng /clang64/share/licenses/libpng/LICENSE",
-          "clang-zlib /clang64/bin/zlib1.dll", "clang-zlib /clang64/share/licenses/zlib/LICENSE",
-          "clang-unused /clang64/bin/libunused.dll", "clang-unused /clang64/share/licenses/unused/COPYING"
-        )
-      }
-      return @(
-        "Name            : clang-cairo", "Version         : 1.18.4-4", "URL             : https://cairographics.org/", "Licenses        : spdx:LGPL-2.1-or-later OR MPL-1.1", "Depends On      : a  b",
-        "Name            : clang-gmp", "Version         : 6.3.0-2", "Licenses        : LGPL3  GPL",
-        "Name            : clang-libpng", "Version         : 1.6.59-2",
-        "Name            : clang-zlib", "Version         : 1.4-4"
-      )
-    }
 
-    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows" -ToolchainRoot $toolchain -DeclaredEntries @([pscustomobject]@{ Name = "WinUITheme theme"; StageRelativePath = "metadata/licenses/WinUITheme.txt" })
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "metadata/licenses" -Platform "windows" -ToolchainRoot "" -DeclaredEntries @([pscustomobject]@{ Name = "WinUITheme theme"; StageRelativePath = "metadata/licenses/WinUITheme.txt" })
 
-    @($result.Entries).Name | Should -Be @("clang-cairo", "clang-gmp", "clang-libpng", "clang-zlib")
+    @($result.Entries).Name | Should -Be @("clang-cairo", "clang-gmp", "clang-zlib")
     $result.Entries[0].Version | Should -Be "1.18.4-4"
     $result.Entries[0].License | Should -Be "LGPL-2.1-or-later OR MPL-1.1"
     $result.Entries[0].Homepage | Should -Be "https://cairographics.org/"
     $result.Entries[0].StageRelativePath | Should -Be "metadata/licenses/runtime/clang-cairo"
     $result.Entries[1].License | Should -Be "LGPL3, GPL"
+    $result.Entries[1].Homepage | Should -BeNullOrEmpty
     $licences = Join-Path $script:package "metadata/licenses/runtime"
     Get-Content -Raw (Join-Path $licences "clang-cairo/COPYING") | Should -Be "cairo terms"
     Get-Content -Raw (Join-Path $licences "clang-cairo/extra/COPYING") | Should -Be "cairo extra terms"
     Get-Content -Raw (Join-Path $licences "clang-gmp/COPYING.LESSER") | Should -Be "gmp terms"
-    # The toolchain's own text goes with its copy, and no version is claimed.
-    Get-Content -Raw (Join-Path $licences "clang-libpng/LICENSE") | Should -Be "toolchain libpng terms"
-    $result.Entries[2].Version | Should -BeNullOrEmpty
     Get-Content -Raw (Join-Path $licences "clang-zlib/LICENSE") | Should -Be "zlib terms"
-    $result.Entries[3].Version | Should -BeNullOrEmpty
-    $result.Entries[3].Source | Should -Match "zlib1.dll.*installed version 1.4-4, which may differ"
-    @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp", "clang-libpng", "clang-zlib")
-    $result.Missing | Should -Be @("libicudt78.dll")
+    $result.Entries[2].Version | Should -BeNullOrEmpty
+    $result.Entries[2].Source | Should -Match "zlib1.dll.*version 1.4-4, which may differ"
+    @(Get-ChildItem -LiteralPath $licences).Name | Sort-Object | Should -Be @("clang-cairo", "clang-gmp", "clang-zlib")
+    $result.Missing | Should -Be @("libown-1.dll")
     $result.WithoutText | Should -Be @("libsilent-1.dll")
     Get-GpMissingLicenseWarning -Missing $result.Missing -WithoutText $result.WithoutText |
-      Should -Match "2 runtime libraries.*installed package: libicudt78\.dll\. .*no licence file: libsilent-1\.dll\."
+      Should -Match "2 runtime libraries.*No package was found for: libown-1\.dll\. .*no licence file: libsilent-1\.dll\."
+  }
+
+  It "takes them from the toolchain's packages when MSYS2 has none of them installed" {
+    # As on a build machine that gets its whole runtime from gnustep-cli-new.
+    $toolchain = Join-Path $script:root "toolchain"
+    foreach ($name in @("libpng16-16.dll", "libicudt78.dll", "libgnutls-30.dll", "libgif-7.dll")) {
+      New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/bin/$name") -Text "toolchain $name"
+      New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/$name") -Text "toolchain $name"
+    }
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/share/licenses/libpng/LICENSE") -Text "toolchain libpng terms"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "clang64/share/icu/78.3/LICENSE") -Text "icu terms"
+    New-GpLicenseTestPackage -Root $toolchain -Name "clang-libpng" -Version "1.6.59-1" -Files @("clang64/bin/libpng16-16.dll", "clang64/share/licenses/libpng/LICENSE")
+    New-GpLicenseTestPackage -Root $toolchain -Name "clang-icu" -Version "78.3-4" -Files @("clang64/bin/libicudt78.dll", "clang64/share/icu/78.3/LICENSE", "clang64/share/icu/78.3/install-sh")
+    New-GpLicenseTestPackage -Root $toolchain -Name "clang-gnutls" -Version "3.8.13-3" -Files @("clang64/bin/libgnutls-30.dll")
+    New-GpLicenseTestPackage -Root $toolchain -Name "clang-giflib" -Version "6.1.3-1" -Files @("clang64/bin/libgif-7.dll")
+    # Another version is installed, and that one has a licence file.
+    New-GpLicenseTestFile -Path (Join-Path $script:system "clang64/bin/libgif-7.dll") -Text "installed giflib"
+    New-GpLicenseTestFile -Path (Join-Path $script:system "clang64/share/licenses/giflib/COPYING") -Text "giflib terms"
+    New-GpLicenseTestPackage -Root $script:system -Name "clang-giflib" -Version "6.1.4-1" -Files @("clang64/bin/libgif-7.dll", "clang64/share/licenses/giflib/COPYING")
+    Mock Get-GpMsys2PacmanPath { Join-Path $script:system "usr/bin/pacman.exe" }
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows" -ToolchainRoot $toolchain
+
+    @($result.Entries).Name | Should -Be @("clang-giflib", "clang-icu", "clang-libpng")
+    $result.Entries[0].Version | Should -BeNullOrEmpty
+    $result.Entries[0].Source | Should -Match "version 6.1.4-1, which may differ"
+    $result.Entries[2].Version | Should -Be "1.6.59-1"
+    $result.Entries[2].Source | Should -Match "^GNUstep toolchain"
+    $licences = Join-Path $script:package "licenses/runtime"
+    Get-Content -Raw (Join-Path $licences "clang-giflib/COPYING") | Should -Be "giflib terms"
+    Get-Content -Raw (Join-Path $licences "clang-icu/LICENSE") | Should -Be "icu terms"
+    Get-Content -Raw (Join-Path $licences "clang-libpng/LICENSE") | Should -Be "toolchain libpng terms"
+    @($result.Missing).Count | Should -Be 0
+    $result.WithoutText | Should -Be @("libgnutls-30.dll")
+  }
+
+  It "drops a versioned library that a notice is named after from the warning" {
+    $declared = @{ "libobjc" = $true; "libdispatch.so.1" = $true }
+    Select-GpUncoveredLibraryNames -Names @("libobjc.so.4.6", "libobjc.so", "libdispatch.so.1.3", "libobjcxx.so.1") -Declared $declared |
+      Should -Be @("libobjcxx.so.1")
   }
 
   It "takes them from the Debian package, with the common licences it refers to" -Skip:$IsWindows {
@@ -168,13 +192,13 @@ Describe "Licence texts of runtime libraries" {
     @($result.Missing).Count | Should -Be 0
   }
 
-  It "lists every library when there is no package manager to ask" {
+  It "lists every library when there is no package database to ask" {
     New-GpLicenseTestFile -Path (Join-Path $script:package "runtime/bin/a.dll") -Text "a"
     Mock Get-GpMsys2PacmanPath { $null }
-    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows"
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows" -ToolchainRoot (Join-Path $script:root "absent")
     @($result.Entries).Count | Should -Be 0
     $result.Missing | Should -Be @("a.dll")
-    Get-GpMissingLicenseWarning -Missing $result.Missing | Should -Match "1 runtime library .*installed package: a\.dll\."
+    Get-GpMissingLicenseWarning -Missing $result.Missing | Should -Match "1 runtime library .*No package was found for: a\.dll\."
   }
 
   It "says nothing for a package without libraries" {

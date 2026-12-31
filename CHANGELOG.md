@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+- Windows packages now get the licence texts of the libraries that come from
+  the GNUstep toolchain. Until now a DLL's package was only found if MSYS2 on
+  the build machine had it installed too, so an app that takes its whole
+  runtime from the toolchain got no texts at all.
+- ICU's licence text is found.
+
+### Changed
+- A notice in `compliance.runtimeNotices` named `libobjc`, or with a file
+  `libobjc.txt`, now takes `libobjc.so.4.6` out of the missing-licence warning.
+
 ## v0.1.27
 
 ### Upgrading
