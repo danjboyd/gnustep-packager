@@ -3498,11 +3498,31 @@ function Write-GpProvenanceDocument {
     # The Linux release the packages below are from, such as "ubuntu 24.04".
     distribution = $(if ($IsLinux) { Get-GpLinuxDistributionName } else { $null })
     runtimeLibraries = @($RuntimeLibraries)
+    # The AppImage's launcher has libfuse and more built in.
+    launcherCommit = $(if ($Backend -eq "appimage") { Get-GpAppImageLauncherCommit -Path $artifact.FullName } else { $null })
   }
 
   $path = Get-GpArtifactSidecarPath -ArtifactPath $ArtifactPath -Suffix "provenance.json"
   $document | ConvertTo-Json -Depth 10 | Set-Content -Path $path -Encoding utf8
   return $path
+}
+
+# The commit of github.com/AppImage/type2-runtime an AppImage's launcher says it
+# was built from, or $null. The launcher is under 1 MB, at the start of the file.
+function Get-GpAppImageLauncherCommit {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($Path))
+  try {
+    $start = $reader.ReadBytes(1048576)
+  } finally {
+    $reader.Dispose()
+  }
+  $match = [regex]::Match([System.Text.Encoding]::Latin1.GetString($start), 'github\.com/AppImage/type2-runtime/commit/([0-9a-f]{7,40})')
+  return $(if ($match.Success) { $match.Groups[1].Value } else { $null })
 }
 
 function Get-GpLinuxDistributionName {

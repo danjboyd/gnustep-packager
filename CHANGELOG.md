@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- `collect-sources.ps1` collects the source of the AppImage launcher and of the
+  libfuse and squashfuse in it. v0.1.30 left them out and didn't list them as
+  missing. The provenance file has the launcher's commit as `launcherCommit`.
+
 ## v0.1.30
 
 ### Upgrading

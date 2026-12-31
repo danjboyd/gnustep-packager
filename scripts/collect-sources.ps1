@@ -4,12 +4,12 @@ Collects the source code of the open-source libraries in a package.
 
 .DESCRIPTION
 Reads the provenance files of finished packages, downloads the exact source of
-each library's package, and writes it all to one archive to publish beside the
+each library's package and of the AppImage launcher, and writes it all to one archive to publish beside the
 release. SOURCES.md in the archive lists what is in it, and which libraries it
 has no source for.
 
-Sources come from MSYS2 (Windows), Launchpad (Ubuntu) and snapshot.debian.org
-(Debian). They don't have what gnustep-cli-new builds itself: that toolchain's
+Sources come from MSYS2 (Windows), Launchpad (Ubuntu), snapshot.debian.org
+(Debian) and GitHub (the launcher). They don't have what gnustep-cli-new builds itself: that toolchain's
 GNUstep libraries are listed as missing.
 
 .PARAMETER Provenance
@@ -31,7 +31,8 @@ param(
   [switch]$AllowMissing,
   [string]$Msys2SourceUrl = "https://repo.msys2.org/mingw/sources",
   [string]$LaunchpadUrl = "https://api.launchpad.net/1.0",
-  [string]$DebianSnapshotUrl = "https://snapshot.debian.org"
+  [string]$DebianSnapshotUrl = "https://snapshot.debian.org",
+  [string]$LauncherUrl = "https://github.com/AppImage/type2-runtime"
 )
 
 Set-StrictMode -Version Latest
@@ -50,22 +51,41 @@ function Get-GpJsonFromUrl {
   return Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
 }
 
+# The launcher's own source, and the libraries its build script downloads.
+function Get-GpLauncherSourceFiles {
+  param([string]$Commit)
+
+  $scriptPath = Join-Path $workRoot "install-dependencies.sh"
+  Save-GpDownload -Uri "$LauncherUrl/raw/$Commit/scripts/common/install-dependencies.sh" -Path $scriptPath
+  $text = Get-Content -Raw -LiteralPath $scriptPath
+  $downloads = @([regex]::Matches($text, '(?m)^\s*wget\s+"?(https?://[^\s"]+)"?\s*\r?\n\s*echo\s+"([0-9a-f]{64})\s+([^\s"]+)"'))
+  # A script written another way must not pass as one with fewer libraries.
+  if ($downloads.Count -eq 0 -or $downloads.Count -ne [regex]::Matches($text, '\b(wget|curl|git clone)\b').Count) {
+    throw "its build script lists its libraries in an unknown way"
+  }
+  @{ Name = "type2-runtime-$Commit.tar.gz"; Url = "$LauncherUrl/archive/$Commit.tar.gz" }
+  foreach ($download in $downloads) {
+    @{ Name = $download.Groups[3].Value; Url = $download.Groups[1].Value; Sha256 = $download.Groups[2].Value }
+  }
+}
+
 # A source package's files: each a name, a URL and, if the site gives one, a hash.
 function Get-GpSourceFiles {
   param([string]$Distribution, [string]$Package, [string]$Version)
 
+  if ($Distribution -eq "appimage") { return @(Get-GpLauncherSourceFiles -Commit $Version) }
   $name = [System.Uri]::EscapeDataString($Package)
   $exact = [System.Uri]::EscapeDataString($Version)
   if ($Distribution -eq "msys2") {
     # MSYS2 writes an epoch as "1~2.0-1", since a file name can't have a colon.
     $file = "$Package-$($Version -replace ':', '~').src.tar.zst"
-    return @(@{ Name = $file; Url = "$Msys2SourceUrl/$([System.Uri]::EscapeDataString($file))"; Sha1 = $null })
+    return @(@{ Name = $file; Url = "$Msys2SourceUrl/$([System.Uri]::EscapeDataString($file))" })
   }
   if ($Distribution -eq "ubuntu") {
     $found = Get-GpJsonFromUrl "$LaunchpadUrl/ubuntu/+archive/primary?ws.op=getPublishedSources&exact_match=true&source_name=$name&version=$exact"
     if (@($found["entries"]).Count -eq 0) { throw "Launchpad has no $Package $Version." }
     $urls = Get-GpJsonFromUrl "$($found["entries"][0]["self_link"])?ws.op=sourceFileUrls"
-    return @($urls | ForEach-Object { @{ Name = [System.Uri]::UnescapeDataString(([string]$_).Split("/")[-1]); Url = [string]$_; Sha1 = $null } })
+    return @($urls | ForEach-Object { @{ Name = [System.Uri]::UnescapeDataString(([string]$_).Split("/")[-1]); Url = [string]$_ } })
   }
   $found = Get-GpJsonFromUrl "$DebianSnapshotUrl/mr/package/$name/$exact/srcfiles?fileinfo=1"
   return @(foreach ($entry in $found["result"]) {
@@ -92,6 +112,14 @@ try {
     $artifact = [string]$document["artifact"]["name"]
     $artifacts.Add($artifact) | Out-Null
     $distribution = if ($document["backend"] -eq "msi") { "msys2" } else { ([string]$document["distribution"]).Split(" ")[0] }
+    if ($document["backend"] -eq "appimage") {
+      $commit = [string]$document["launcherCommit"]
+      if ($commit) {
+        $wanted["appimage type2-runtime $commit"] = @{ Distribution = "appimage"; Package = "type2-runtime"; Version = $commit; Libraries = @("AppImage launcher") }
+      } else {
+        $missing.Add("the launcher at the start of $artifact`: the provenance file doesn't say which commit it is from. It has libfuse built in") | Out-Null
+      }
+    }
     foreach ($library in @($document["runtimeLibraries"])) {
       $file = [System.IO.Path]::GetFileName([string]$library["path"])
       $package = [string]$library["sourcePackage"]
@@ -127,7 +155,8 @@ try {
         if ($file.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9.+~:_-]*$') { throw "unexpected file name '$($file.Name)'" }
         $target = Join-Path $folder ($file.Name -replace ':', '_')
         Save-GpDownload -Uri $file.Url -Path $target
-        if ($file.Sha1 -and (Get-FileHash -Algorithm SHA1 -LiteralPath $target).Hash -ne $file.Sha1) { throw "$($file.Name) doesn't match its hash" }
+        if ($file["Sha1"] -and (Get-FileHash -Algorithm SHA1 -LiteralPath $target).Hash -ne $file["Sha1"]) { throw "$($file.Name) doesn't match its hash" }
+        if ($file["Sha256"] -and (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -ne $file["Sha256"]) { throw "$($file.Name) doesn't match its hash" }
       }
       $included.Add("- $($source.Package) $($source.Version) ($($source.Distribution)): $libraries") | Out-Null
     } catch {

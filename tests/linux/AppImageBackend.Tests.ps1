@@ -188,6 +188,7 @@ Describe "AppImage backend" {
       Assert-GpEqual -Actual $provenance["artifact"]["name"] -Expected "SampleGNUstepLinuxApp-0.1.0-$(Get-GpHostArchitecture).AppImage" -Message "The provenance should name the artifact, not its path."
       Assert-GpEqual -Actual $provenance["artifact"]["sha256"] -Expected (Get-GpFileSha256 -Path $script:packageResult.ArtifactPath) -Message "The provenance should carry the artifact's SHA-256."
       Assert-GpEqual -Actual $provenance["package"]["version"] -Expected "0.1.0" -Message "The provenance should carry the package version."
+      Assert-GpMatch -Actual ([string]$provenance["launcherCommit"]) -Pattern '^[0-9a-f]{7,40}$' -Message "The provenance should name the launcher's commit."
       $entry = @($provenance["files"] | Where-Object { $_["role"] -eq "entry" })
       Assert-GpEqual -Actual $entry.Count -Expected 1 -Message "The provenance should record the launch entry."
       Assert-GpEqual -Actual $entry[0]["path"] -Expected "usr/app/SampleGNUstepLinuxApp.app/SampleGNUstepLinuxApp" -Message "File paths should be relative to the AppDir."
