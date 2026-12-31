@@ -11,6 +11,10 @@
 //     (the same, but prints "clearing" and waits for a line on stdin just
 //     before it clears the directory)
 //   apply-outcome-probe describe <msiexec exit code>
+//   apply-outcome-probe update <directory> <helper> <plan template>
+//     (one window of an app: prepares the plan's update with the helper, says
+//     "ready", and at the next line on stdin has the helper install it, says
+//     "quit" and exits, or says why it was refused)
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import "GPUpdaterApplyOutcome.h"
@@ -96,8 +100,43 @@ int main(int argc, const char *argv[]) {
     GPProbePrint([GPUpdaterApplyOutcome cleanUpAtLaunchInDirectory:argument] != nil ? @"failed" : @"none");
   } else if ([command isEqualToString:@"describe"] && argc == 3) {
     GPProbePrint(GPUpdaterDescribeMSIExitCode([argument integerValue]));
+  } else if ([command isEqualToString:@"update"] && argc == 5) {
+    NSString *helper = [NSString stringWithUTF8String:argv[3]];
+    NSString *planPath = [argument stringByAppendingPathComponent:@"update-plan.json"];
+    NSString *statePath = [argument stringByAppendingPathComponent:@"update-state.json"];
+    NSData *template = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[4]]];
+    NSDictionary *plan = template != nil ? [NSJSONSerialization JSONObjectWithData:template options:0 error:NULL] : nil;
+    if (![GPUpdaterApplyOutcome writePlan:plan inDirectory:argument error:NULL]) {
+      return 3;
+    }
+    NSArray *files = [NSArray arrayWithObjects:@"--plan", planPath, @"--state-file", statePath, nil];
+    NSTask *prepare = [NSTask launchedTaskWithLaunchPath:helper
+                                               arguments:[[NSArray arrayWithObjects:@"--mode", @"prepare", nil] arrayByAddingObjectsFromArray:files]];
+    [prepare waitUntilExit];
+    if ([prepare terminationStatus] != 0) {
+      return 4;
+    }
+    GPProbePrint(@"ready");
+    fflush(stdout);
+    if (getchar() == EOF) {
+      return 5;
+    }
+    NSError *error = nil;
+    if (![GPUpdaterApplyOutcome claimInstallInDirectory:argument
+                                                version:[[plan objectForKey:@"release"] objectForKey:@"version"]
+                                                backend:[[plan objectForKey:@"package"] objectForKey:@"backend"]
+                                            downloadURL:nil
+                                                 script:NULL
+                                                  error:&error]) {
+      GPProbePrint([@"refused: " stringByAppendingString:[error localizedDescription]]);
+    } else {
+      NSString *pid = [NSString stringWithFormat:@"%d", [[NSProcessInfo processInfo] processIdentifier]];
+      [NSTask launchedTaskWithLaunchPath:helper
+                               arguments:[[NSArray arrayWithObjects:@"--mode", @"apply", @"--wait-pid", pid, nil] arrayByAddingObjectsFromArray:files]];
+      GPProbePrint(@"quit");
+    }
   } else {
-    fprintf(stderr, "usage: apply-outcome-probe record|outcome|remove-downloads|clear|owner|owned|write-plan|launch|launch-paused|describe ...\n");
+    fprintf(stderr, "usage: apply-outcome-probe record|outcome|remove-downloads|clear|owner|owned|write-plan|launch|launch-paused|describe|update ...\n");
     status = 2;
   }
 

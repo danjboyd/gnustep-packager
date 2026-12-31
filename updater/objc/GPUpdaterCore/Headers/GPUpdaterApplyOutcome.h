@@ -31,6 +31,18 @@
                          backend:(NSString *)backend
                      downloadURL:(NSURL *)downloadURL;
 
+// Call it just before quitting to install. Checks, under the lock, that the
+// prepared update is this process's own and complete, then records the
+// request. When another window has started an update since, it returns NO with
+// an error to show, and the app must not quit. For an AppImage, script is what
+// to run with /bin/sh, with this process's ID as its argument.
++ (BOOL)claimInstallInDirectory:(NSString *)directory
+                        version:(NSString *)version
+                        backend:(NSString *)backend
+                    downloadURL:(NSURL *)downloadURL
+                         script:(NSString **)script
+                          error:(NSError **)error;
+
 // Forgets the request, when the app did not quit after all.
 + (void)removeRequestInDirectory:(NSString *)directory;
 

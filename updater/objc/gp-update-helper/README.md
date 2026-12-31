@@ -38,7 +38,7 @@ Current backend behavior:
   Prefers `appimageupdatetool` when it is present and the app is running from
   an AppImage; otherwise downloads and verifies the new AppImage. When the
   AppImage's directory isn't writable it leaves a manual-download result.
-  Otherwise it writes `apply-appimage.sh` into the working root, and the app
+  Otherwise it writes `apply-appimage.sh` beside the download, and the app
   runs that with `/bin/sh` on restart instead of `--mode apply`: the helper and
   its libraries are inside the AppImage, whose mount goes when the app quits.
   The script waits for the app (two minutes at most), swaps the new AppImage in

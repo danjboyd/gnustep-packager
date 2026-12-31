@@ -1,5 +1,60 @@
 #import "GPUpdater.h"
 #import "GPUpdaterDownload.h"
+#include <string.h>
+#include <stdlib.h>
+
+// Captured only on the startup thread, then immutable for the process lifetime.
+static NSArray *GPLaunchArguments;
+
+BOOL GPUpdaterRelaunchArgumentsAreValid(NSArray *arguments) {
+  if (![arguments isKindOfClass:[NSArray class]] || [arguments count] > 128) return NO;
+  NSUInteger total = 0;
+  for (id argument in arguments) {
+    if (![argument isKindOfClass:[NSString class]]) return NO;
+    NSData *bytes = [argument dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes == nil || [bytes length] > 32768 ||
+        memchr([bytes bytes], 0, [bytes length]) != NULL) return NO;
+    total += [bytes length] + 1;
+    if (total > 65536) return NO;
+  }
+  return YES;
+}
+
+BOOL GPUpdaterCaptureLaunchArguments(int argc, const char *const *argv) {
+  if (GPLaunchArguments != nil || argc < 1 || argc > 129 || argv == NULL || argv[0] == NULL) return NO;
+  // AppRun puts the package's own launch arguments first, on every start, and
+  // says how many. Keeping them would repeat them after each update.
+  int first = 1;
+#if !defined(_WIN32)
+  const char *count = getenv("GP_LAUNCHER_ARGUMENT_COUNT");
+  if (count != NULL) {
+    char *end = NULL;
+    long packaged = strtol(count, &end, 10);
+    BOOL valid = count[0] >= '0' && count[0] <= '9' && *end == '\0' && packaged < argc;
+    // Not for the programs this app starts. NSTask passes on the copy
+    // GNUstep made of the environment at startup.
+    [[NSProcessInfo processInfo] setValue:nil inEnvironment:@"GP_LAUNCHER_ARGUMENT_COUNT"];
+    unsetenv("GP_LAUNCHER_ARGUMENT_COUNT");
+    if (!valid) return NO;
+    first += (int)packaged;
+  }
+#endif
+  NSMutableArray *arguments = [NSMutableArray array];
+  for (int i = first; i < argc; ++i) {
+    if (argv[i] == NULL || strlen(argv[i]) > 32768) return NO;
+    NSString *argument = [NSString stringWithUTF8String:argv[i]];
+    if (argument == nil) return NO;
+    [arguments addObject:argument];
+  }
+  if (!GPUpdaterRelaunchArgumentsAreValid(arguments)) return NO;
+  GPLaunchArguments = [arguments copy];
+  return YES;
+}
+
+NSArray *GPUpdaterLaunchArguments(void) {
+  // Consumers not yet adopting startup capture keep the historical empty vector.
+  return GPLaunchArguments ?: [NSArray array];
+}
 
 #include <string.h>
 

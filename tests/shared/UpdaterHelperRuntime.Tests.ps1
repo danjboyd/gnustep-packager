@@ -916,4 +916,14 @@ Describe "Updater helper runtime" {
       Assert-GpMatch -Actual $result.Output -Pattern $case.Pattern -Message "msiexec exit code $($case.Code) should be described."
     }
   }
+
+  It "restarts an updated AppImage with the arguments the user gave, and keeps them private" {
+    if ($null -eq $script:buildRoot -or -not $IsLinux -or -not (Get-Command python3 -ErrorAction SilentlyContinue)) {
+      Set-ItResult -Skipped -Because "the updater can't be built here, or python3 is missing"
+      return
+    }
+
+    $output = @(& env "LD_LIBRARY_PATH=$(Get-GpTestLibraryPath)" python3 (Join-Path $script:repoRoot "tests/shared/updater-relaunch.py") 2>&1)
+    Assert-GpEqual -Actual $LASTEXITCODE -Expected 0 -Message ("updater-relaunch.py should pass. Output:`n" + ($output -join "`n"))
+  }
 }
