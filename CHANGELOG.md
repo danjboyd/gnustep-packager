@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Upgrading
+Change `@v0.1.32` to `@v0.1.33` in your `uses:` lines. An MSI whose manifest
+lists more than one `launch.pathPrepend` folder, with the same program or DLL
+name in several of them, now finds the first folder's copy instead of the
+last's. To keep the old result, reverse the list. See
+[docs/msi-launcher-design.md](docs/msi-launcher-design.md#path-order).
+
+### Changed
+- MSI: the launcher searches `launch.pathPrepend` folders in the order listed,
+  as the AppImage does. The last one listed was searched first before.
+- The theme report inside the package takes its `generatedAt` date from
+  `SOURCE_DATE_EPOCH` when that is set, for AppImages meant to be
+  reproducible. Files beside the package keep the real time.
+- `scripts/run-gui-isolated.sh` runs openbox on its private display when it's
+  installed, so windows get the keyboard focus as on a desktop. Without it,
+  the script says so.
+
 ### Added
 - `integrations.urlSchemes` makes an app open links with its own URL scheme
   (`myapp://...`): the MSI registers the scheme for its install scope, and the

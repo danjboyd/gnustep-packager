@@ -72,7 +72,7 @@ The launcher searches the `launch.pathPrepend` folders in the order the
 manifest lists them, then the `PATH` it was started with. `AppRun` in the
 AppImage does the same.
 
-**Compatibility:** in v0.1.21 and earlier the launcher searched them in
+**Compatibility:** in v0.1.32 and earlier the launcher searched them in
 reverse, the last one listed first. A package is affected only if:
 
 - its manifest lists more than one folder; and

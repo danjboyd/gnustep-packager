@@ -7,6 +7,10 @@
 # passwd database, so an app given only a private HOME still reads and rewrites
 # the real ~/GNUstep/Defaults. The bind covers that path itself.
 #
+# The display runs openbox if it's installed. Without a window manager no
+# window gets the keyboard focus unless the program asks for it itself, so Return
+# doesn't press an alert's default button there, though it does on a desktop.
+#
 # GNUstep apps find gdnc and the pasteboard server through their temporary
 # directory, so without one of its own the program would use the user's
 # clipboard.
@@ -79,6 +83,18 @@ private_tmp=$(mktemp -d /tmp/gp-gui.XXXXXX)
 # Inside the sandbox: AppImages can't mount with FUSE there, so they extract.
 inner='
   seconds="$1"; screenshot="$2"; shift 2
+  if command -v openbox >/dev/null; then
+    openbox --sm-disable >/dev/null 2>&1 &
+    # It is ready once it has marked the root window.
+    tries=0
+    while command -v xprop >/dev/null && [ "$tries" -lt 50 ] &&
+        ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id"; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+  else
+    printf "Note: no window manager on this display (openbox is not installed), so windows may not get the keyboard focus.\n" >&2
+  fi
   "$@" &
   program_pid=$!
   waited=0

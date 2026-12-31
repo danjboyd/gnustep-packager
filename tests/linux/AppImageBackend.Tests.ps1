@@ -106,6 +106,28 @@ Describe "AppImage backend" {
     $source | Should -Match '--setenv TEMP "\$private_tmp" --setenv TMP "\$private_tmp"'
   }
 
+  It "gives the isolated GUI runner's display a window manager when openbox is installed" {
+    $runner = Join-Path $script:repoRoot "scripts/run-gui-isolated.sh"
+    $probe = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-wm-probe-" + [guid]::NewGuid().ToString("N") + ".sh")
+    try {
+      Set-Content -Path $probe -Value @('#!/bin/sh', 'xprop -root _NET_SUPPORTING_WM_CHECK')
+      & chmod 700 $probe
+      $output = [string](& bash $runner --seconds 20 -- $probe 2>&1)
+      if ($LASTEXITCODE -eq 69 -or $null -eq (Get-Command xprop -ErrorAction SilentlyContinue) -or $output -match "bwrap: ") {
+        Set-ItResult -Skipped -Because "the runner's tools or its sandbox aren't available: $output"
+        return
+      }
+      if ($null -eq (Get-Command openbox -ErrorAction SilentlyContinue)) {
+        $output | Should -Match "no window manager on this display"
+      } else {
+        $output | Should -Match "window id"
+        $output | Should -Not -Match "no window manager"
+      }
+    } finally {
+      Remove-Item -Force -ErrorAction SilentlyContinue $probe
+    }
+  }
+
   It "resolves enabled backend and artifact naming defaults" {
       $context = Get-GpManifestContext -Path $script:manifestPath
       $config = Get-GpAppImageConfig -Context $context
