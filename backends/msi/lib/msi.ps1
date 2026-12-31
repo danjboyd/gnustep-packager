@@ -1143,11 +1143,6 @@ function Get-GpMsiRuntimeClosureAnalysis {
   }
 }
 
-# Reports DLLs the closure found in the install tree but outside the
-# directories Windows searches (Get-GpMsiLoaderSearchDirectories). The app
-# would fail to start with "The code execution cannot proceed because X.dll
-# was not found". Warns, or throws with
-# backends.msi.validation.requireLoaderSearchPath.
 # Reports GNUstep runtime libraries in the install tree that aren't
 # byte-identical to the toolchain's (Get-GpPayloadForeignToolchainLibraries):
 # a stale gnustep-base-1_31.dll beside 1_32 after a GNUstep update, or a copy
@@ -1189,6 +1184,11 @@ function Assert-GpMsiToolchainLibraries {
   return [string[]]$lines
 }
 
+# Reports DLLs the closure found in the install tree but outside the
+# directories Windows searches (Get-GpMsiLoaderSearchDirectories). The app
+# would fail to start with "The code execution cannot proceed because X.dll
+# was not found". Warns, or throws with
+# backends.msi.validation.requireLoaderSearchPath.
 function Assert-GpMsiLoaderSearchPath {
   param(
     [Parameter(Mandatory = $true)][psobject]$Config,

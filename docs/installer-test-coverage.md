@@ -14,7 +14,7 @@ builds and validates a sample package through it. Most of
 `ConvertFrom-GpPlistText` and the theme reports. So "untested" here means "no
 test aims at it", which matters most for pure functions with many inputs.
 
-Counts include this branch's new tests.
+Counts include the tests added with this map.
 
 | Library | Functions | Named by no test |
 | --- | ---: | ---: |
@@ -50,8 +50,8 @@ done
    to one copy can silently miss the other. The new test checks that the two
    agree. Moving the function to `scripts/lib/core.ps1` would remove the risk.
 3. **DMG `hdiutil` "Resource busy".** A hosted macOS runner failed main's run
-   50498222665 this way. The fix and its tests are on branch
-   `dmg-hdiutil-busy-retry` (`tests/shared/DmgBusyRetry.Tests.ps1`).
+   50498222665 this way. Now retried, with tests in
+   `tests/shared/DmgBusyRetry.Tests.ps1`.
 4. **Desktop entry and MIME checks** (`Test-GpAppImageDesktopEntry`,
    `Get-GpAppImageMimeEntries`, `Write-GpAppImageMimePackage`). Only the sample
    app's single case runs. A table test of malformed entries (a missing `Exec`,

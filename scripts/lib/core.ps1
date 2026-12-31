@@ -2926,11 +2926,6 @@ function Get-GpPayloadProvenanceFiles {
   return @($files.ToArray())
 }
 
-# The GNUstep toolchain a release must be built with (Roadmap 18D): the
-# provenance file a gnustep-cli-new custom toolchain build writes into its
-# prefix (gnustep-toolchain-provenance.json), and optionally the lock it was
-# built from. GP_TOOLCHAIN_PROVENANCE overrides toolchain.provenanceFile, so
-# CI can point at its cached prefix. $null without a toolchain section.
 # The URL schemes the app opens (integrations.urlSchemes), lower-cased and
 # without duplicates. Throws for a scheme an app must not claim: on Windows it
 # becomes a key under Software\Classes, where the name of a web scheme or a
@@ -2972,6 +2967,11 @@ function Get-GpUrlSchemes {
   return @($result.ToArray())
 }
 
+# The GNUstep toolchain a release must be built with (Roadmap 18D): the
+# provenance file a gnustep-cli-new custom toolchain build writes into its
+# prefix (gnustep-toolchain-provenance.json), and optionally the lock it was
+# built from. GP_TOOLCHAIN_PROVENANCE overrides toolchain.provenanceFile, so
+# CI can point at its cached prefix. $null without a toolchain section.
 function Get-GpToolchainSettings {
   param(
     [Parameter(Mandatory = $true)]
@@ -3153,15 +3153,6 @@ function Test-GpToolchainPin {
   }
 }
 
-# The pinned toolchain, for the release's provenance: its name, lock hash
-# and the commits of its components, without the build machine's paths.
-# The GNUstep versions a gnustep-cli-new toolchain root carries, read from the
-# files GNUstep itself writes: GSConfig.h (base), GSVersion.h (gui),
-# config-noarch.make (make) and libobjc.pc (libobjc2). A source-built toolchain
-# also has component-inventory.json with each component's upstream commit, which
-# matters: the Linux v0.1.8 toolchain says base 1.31.1 but is built from
-# libs-base master, while Windows ships MSYS2's 1.31.1 release headers. Returns
-# $null when the root has no GNUstep headers.
 # The GNUstep MSYS2 packages a Windows toolchain root was assembled from, read
 # from its pacman database (<root>/var/lib/pacman/local/<name>-<version>/desc).
 # gnustep-cli-new's doctor reads the same place for managed.toolchain.sources.
@@ -3267,6 +3258,13 @@ function Get-GpPayloadForeignToolchainLibraries {
   return @($found)
 }
 
+# The GNUstep versions a gnustep-cli-new toolchain root carries, read from the
+# files GNUstep itself writes: GSConfig.h (base), GSVersion.h (gui),
+# config-noarch.make (make) and libobjc.pc (libobjc2). A source-built toolchain
+# also has component-inventory.json with each component's upstream commit, which
+# matters: the Linux v0.1.8 toolchain says base 1.31.1 but is built from
+# libs-base master, while Windows ships MSYS2's 1.31.1 release headers. Returns
+# $null when the root has no GNUstep headers.
 function Get-GpGnustepToolchainVersions {
   param(
     [Parameter(Mandatory = $true)]
@@ -3558,6 +3556,8 @@ function Get-GpToolchainVariantProblem {
   return $null
 }
 
+# The pinned toolchain, for the release's provenance: its name, lock hash
+# and the commits of its components, without the build machine's paths.
 function Get-GpToolchainProvenanceSummary {
   param(
     [Parameter(Mandatory = $true)]
