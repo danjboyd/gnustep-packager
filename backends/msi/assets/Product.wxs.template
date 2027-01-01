@@ -14,8 +14,12 @@
     <!-- Windows Installer compares only the first three version fields, so a
          prerelease (x.y.z.N) and its release (x.y.z.0) count as the same
          version: replace the installed one rather than installing beside it.
-         Lower x.y.z is still a downgrade and refused. -->
+         Lower x.y.z is still a downgrade and refused.
+         With this schedule the old version's removal is part of the install, so
+         Windows Installer puts it back if the install fails or is cancelled.
+         WiX's default removes it before that, and would leave neither. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of __PRODUCT_NAME__ is already installed." />
     <MediaTemplate EmbedCab="yes" />
 __INSTALL_SCOPE_GUARD__
