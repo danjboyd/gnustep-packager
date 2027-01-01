@@ -147,7 +147,7 @@ Call the reusable workflow from your app repo, pinned to a release tag:
 ```yaml
 jobs:
   package-linux:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.35
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.36
     with:
       manifest-path: packaging/package.manifest.json
       backend: appimage            # or msi, dmg

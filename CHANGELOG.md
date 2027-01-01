@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.1.36
+
+### Upgrading
+Change `@v0.1.35` to `@v0.1.36` in your `uses:` lines. No manifest has to
+change. Apps with the updater need no code change, and `GPUpdaterCore` has no
+new files. MSI validation is stricter: a build fails if its shortcut, "Open
+with" entry or URL scheme doesn't start the installed app, or stays behind after
+uninstalling.
+
 ### Changed
 - Updater: after a failed install the app starts again, in the version still
   installed, and says why the update failed. Before, it stayed closed until the
