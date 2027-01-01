@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## v0.1.37
+
+### Upgrading
+Change `@v0.1.36` to `@v0.1.37` in your `uses:` lines. No manifest or code has
+to change. The fix is in the new MSI, so it also protects updates from versions
+that are already installed.
+
+### Fixed
+- MSI: when an update fails late or is cancelled, the old version is put back.
+  Before, it had been removed already, and neither version was left. During an
+  update Windows now keeps the old files until the new ones are in place, which
+  takes more disk space.
+
 ## v0.1.36
 
 ### Upgrading

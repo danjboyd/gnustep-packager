@@ -39,9 +39,14 @@ The backend uses:
 
 - a stable app-specific `UpgradeCode`
 - `Product Id="*"` for new package codes
-- `MajorUpgrade` semantics by default
+- `MajorUpgrade` semantics by default, scheduled `afterInstallInitialize`
 
 This gives deterministic replacement behavior for newer package versions.
+
+The old version is removed as part of the new one's install. If that install
+fails or the user cancels it, Windows Installer undoes it and the old version is
+back. Two limits: a policy on the computer can turn rollback off
+(`DisableRollback`), and the old files take disk space until the install ends.
 
 ## Tool Bootstrap
 If `heat.exe`, `candle.exe`, or `light.exe` are not found on `PATH`, the
