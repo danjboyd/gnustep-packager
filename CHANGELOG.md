@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Documentation
+- The notes for v0.1.29 and the helper contract now say what an app with its own
+  updater screens has to change since v0.1.29.
+
 ## v0.1.37
 
 ### Upgrading
@@ -225,6 +229,13 @@ change. A source archive needs packages built with this version.
 Change `@v0.1.28` to `@v0.1.29` in your `uses:` lines. No manifest has to
 change. If your app builds its own copy of the updater, read "Changed" and the
 first item of "Fixed" first.
+
+An app with its own updater screens, on `GPUpdaterCore` without `GPUpdaterUI`,
+has to change its code: write the plan with `writePlan:inDirectory:error:`, and
+call `claimInstallInDirectory:version:backend:downloadURL:script:error:` just
+before quitting. For an AppImage, run the script that call returns. It is no
+longer `apply-appimage.sh` in the state folder, and an app that still runs that
+one quits without installing or reopening.
 
 ### Added
 - Updater (Linux AppImage): an app that calls `GPUpdaterCaptureLaunchArguments`

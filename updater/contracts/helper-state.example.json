@@ -6,7 +6,12 @@
   "downloadedPath": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/4f1c0c1e-example/update.AppImage",
   "apply": {
     "mode": "appimage-replace",
-    "currentAppImagePath": "/home/user/Applications/MyGNUstepApp.AppImage"
+    "currentAppImagePath": "/home/user/Applications/MyGNUstepApp.AppImage",
+    "script": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/4f1c0c1e-example/apply-appimage.sh",
+    "owner": {
+      "pid": 4242,
+      "processStart": "1234567"
+    }
   },
   "progress": {
     "fractionCompleted": 1.0,

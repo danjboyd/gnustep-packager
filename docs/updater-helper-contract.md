@@ -81,7 +81,12 @@ Example document:
   "downloadedPath": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/4f1c0c1e-example/update.AppImage",
   "apply": {
     "mode": "appimage-replace",
-    "currentAppImagePath": "/home/user/Applications/MyGNUstepApp.AppImage"
+    "currentAppImagePath": "/home/user/Applications/MyGNUstepApp.AppImage",
+    "script": "/tmp/gnustep-packager-updater/com.example.MyGNUstepApp/downloads/4f1c0c1e-example/apply-appimage.sh",
+    "owner": {
+      "pid": 4242,
+      "processStart": "1234567"
+    }
   },
   "progress": {
     "fractionCompleted": 1.0,
@@ -94,6 +99,12 @@ Example document:
 Reference fixture:
 
 - `updater/contracts/helper-state.example.json`
+
+`apply.script` is there for an AppImage (the state for an MSI has none). An app
+with its own updater screens doesn't read it or guess its place: it calls
+`claimInstallInDirectory:version:backend:downloadURL:script:error:` just before
+quitting, and runs the script that returns with `/bin/sh` and its own process ID
+as the argument. On an error it shows the message and doesn't quit.
 
 `downloadedPath` is the helper's own choice: a new folder under
 `<workingRoot>/downloads` for each run, holding `update.msi` or
