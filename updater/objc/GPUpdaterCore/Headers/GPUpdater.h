@@ -16,6 +16,7 @@ typedef NS_ENUM(NSInteger, GPUpdateCheckStatus) {
 @class GPUpdateCheckResult;
 @class GPUpdateRelease;
 @class GPUpdater;
+@class GPUpdaterApplyOutcome;
 @class GPUpdaterConfiguration;
 
 @protocol GPUpdaterDelegate <NSObject>
@@ -105,6 +106,12 @@ typedef NS_ENUM(NSInteger, GPUpdateCheckStatus) {
 - (NSString *)skippedVersion;
 - (void)skipVersion:(NSString *)version;
 - (void)clearSkippedVersion;
+// Remembers a version a policy on this computer didn't let the installer
+// install, so that automatic checks don't offer it again. Any other failure
+// to install that version forgets it. Call it with each failed install.
+- (void)recordFailedInstall:(GPUpdaterApplyOutcome *)outcome;
+// Why a policy refused this version, in plain words, or nil when none did.
+- (NSString *)policyRefusalForVersion:(NSString *)version;
 @end
 
 // The platform token of the running build, as feeds name asset platforms:

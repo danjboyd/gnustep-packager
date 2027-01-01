@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v0.1.36
+
+### Upgrading
+Change `@v0.1.35` to `@v0.1.36` in your `uses:` lines. No manifest has to
+change. Apps with the updater need no code change, and `GPUpdaterCore` has no
+new files. MSI validation is stricter: a build fails if its shortcut, "Open
+with" entry or URL scheme doesn't start the installed app, or stays behind after
+uninstalling.
+
+### Changed
+- Updater: after a failed install the app starts again, in the version still
+  installed, and says why the update failed. Before, it stayed closed until the
+  user opened it. This works in updates started from a version built with this
+  release.
+- Updater: when a policy on the computer refuses an installer (msiexec's 1625 or
+  1260), automatic checks don't offer that version again. Check for Updates
+  still does, with the reason, and newer versions are offered as usual. The
+  failure message no longer suggests downloading the installer.
+
+### Added
+- MSI validation checks the Start menu shortcut, the "Open with" entry and the
+  URL schemes: that they start the installed app, and that uninstalling removes
+  them. It warns about files the app leaves in its install folder.
+
 ## v0.1.35
 
 ### Upgrading

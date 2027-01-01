@@ -237,6 +237,10 @@ NSString *GPUpdaterDescribeMSIExitCode(NSInteger code) {
   return [[self status] isEqualToString:@"failed"];
 }
 
+- (BOOL)refusedByPolicy {
+  return [self failed] && ([self installerExitCode] == 1625 || [self installerExitCode] == 1260);
+}
+
 + (BOOL)recordRequestInDirectory:(NSString *)directory
                          version:(NSString *)version
                          backend:(NSString *)backend

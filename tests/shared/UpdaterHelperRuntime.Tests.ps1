@@ -583,7 +583,11 @@ Describe "Updater helper runtime" {
       $toolDirectory = Ensure-GpDirectory -Path (Join-Path $root "tools")
       $msiexecPath = Join-Path $toolDirectory "msiexec"
       [System.IO.File]::WriteAllText($msiexecPath, "#!/bin/sh`nexit 89`n")
-      & chmod +x $msiexecPath
+      # Stands in for the installed app, and records the state it starts with.
+      $appPath = Join-Path $toolDirectory "app"
+      $startedPath = Join-Path $root "started.json"
+      [System.IO.File]::WriteAllText($appPath, "#!/bin/sh`ncat '$root/update-state.json' >>'$startedPath.tmp'`nmv '$startedPath.tmp' '$startedPath'`n")
+      & chmod +x $msiexecPath $appPath
 
       $packagePath = Join-Path $root "MyGNUstepApp-1.2.3.msi"
       [System.IO.File]::WriteAllText($packagePath, "not really an installer")
@@ -591,7 +595,7 @@ Describe "Updater helper runtime" {
       $statePath = Join-Path $root "update-state.json"
       [System.IO.File]::WriteAllText($planPath, ([ordered]@{
         formatVersion = 1
-        execution = [ordered]@{ stateFile = $statePath; workingRoot = $root }
+        execution = [ordered]@{ stateFile = $statePath; workingRoot = $root; relaunchExecutablePath = $appPath }
       } | ConvertTo-Json -Depth 8))
       [System.IO.File]::WriteAllText($statePath, ([ordered]@{
         formatVersion = 1
@@ -614,6 +618,10 @@ Describe "Updater helper runtime" {
       $state = Get-GpJsonFile -Path $statePath
       Assert-GpEqual -Actual $state["status"] -Expected "failed" -Message "The state should record the failed install."
       Assert-GpEqual -Actual $state["error"]["exitCode"] -Expected 89 -Message "The state should keep msiexec's exit code as a number."
+      for ($wait = 0; $wait -lt 100 -and -not (Test-Path $startedPath); $wait++) { Start-Sleep -Milliseconds 100 }
+      Assert-GpTrue -Condition (Test-Path $startedPath) -Message "The version still installed should be started again."
+      # One JSON object: it was started once, after the state was written.
+      Assert-GpEqual -Actual (Get-GpJsonFile -Path $startedPath)["status"] -Expected "failed" -Message "The app should start after the failure is recorded."
 
       $outcome = Get-GpTestOutcome -Directory $root
       Assert-GpTrue -Condition ($null -ne $outcome) -Message "The next launch should find the failed install."

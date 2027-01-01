@@ -3195,6 +3195,69 @@ function Resolve-GpMsiFailedValidationInstall {
   }
 }
 
+function Get-GpMsiRegistryValue {
+  param(
+    [Parameter(Mandatory = $true)][string]$Key,
+    [string]$Name = ""
+  )
+
+  return [Microsoft.Win32.Registry]::GetValue($Key, $Name, $null)
+}
+
+function Get-GpMsiProgramsFolder {
+  param([bool]$PerMachine)
+
+  return [Environment]::GetFolderPath($(if ($PerMachine) { "CommonPrograms" } else { "Programs" }), "DoNotVerify")
+}
+
+# What installing should have added outside the install folder: the Start menu shortcut, the
+# "Open with" file types and the URL schemes. Found is what is there now, as Kind, Target and Value.
+function Get-GpMsiInstalledRegistration {
+  param([Parameter(Mandatory = $true)][psobject]$Config)
+
+  $perMachine = $Config.InstallScope -eq "perMachine"
+  $root = if ($perMachine) { "HKEY_LOCAL_MACHINE" } else { "HKEY_CURRENT_USER" }
+  $found = [System.Collections.Generic.List[psobject]]::new()
+  $missing = [System.Collections.Generic.List[string]]::new()
+
+  $shortcut = Join-Path (Get-GpMsiProgramsFolder -PerMachine $perMachine) ("{0}.lnk" -f $Config.ShortcutName)
+  if (Test-Path -LiteralPath $shortcut) {
+    $found.Add([pscustomobject]@{ Kind = "shortcut"; Target = $shortcut; Value = $null }) | Out-Null
+  } else {
+    $missing.Add("the Start menu shortcut ($shortcut)") | Out-Null
+  }
+
+  $commands = [ordered]@{}
+  foreach ($entry in @($Config.UrlSchemes)) { $commands["links of $($entry.Scheme):"] = "$root\Software\Classes\$($entry.Scheme)\shell\open\command" }
+  if (@((Get-GpMsiOpenWithRegistration -Config $Config).Extensions).Count -gt 0) {
+    $commands["the Open with entry"] = "$root\Software\Classes\Applications\$($Config.LauncherFileName)\shell\open\command"
+  }
+  foreach ($what in $commands.Keys) {
+    $value = [string](Get-GpMsiRegistryValue -Key $commands[$what])
+    # The launcher has to be there too, or Windows offers an app it can't start.
+    if ($value -match '^"([^"]+)" "%1"$' -and ($Matches[1] -split '[\\/]')[-1] -eq $Config.LauncherFileName -and (Test-Path -LiteralPath $Matches[1])) {
+      $found.Add([pscustomobject]@{ Kind = "command"; Target = $commands[$what]; Value = $value }) | Out-Null
+    } else {
+      $missing.Add("$what ($($commands[$what]) is '$value')") | Out-Null
+    }
+  }
+
+  return [pscustomobject]@{ Found = $found.ToArray(); Missing = [string[]]$missing }
+}
+
+# Which of those are still there after uninstalling. A command that now names another app isn't ours.
+function Get-GpMsiLeftoverRegistration {
+  param([object[]]$Found = @())
+
+  foreach ($entry in $Found) {
+    if ($entry.Kind -eq "shortcut") {
+      if (Test-Path -LiteralPath $entry.Target) { $entry.Target }
+    } elseif ([string](Get-GpMsiRegistryValue -Key $entry.Target) -eq $entry.Value) {
+      $entry.Target
+    }
+  }
+}
+
 function Invoke-GpMsiValidation {
   param(
     [Parameter(Mandatory = $true)]
@@ -3294,6 +3357,11 @@ function Invoke-GpMsiValidation {
       throw "Expected packaged application executable was not installed: $appPath"
     }
 
+    $registration = Get-GpMsiInstalledRegistration -Config $config
+    if ($registration.Missing.Count -gt 0) {
+      throw "The install didn't register $([string]::Join(', ', $registration.Missing)). See $installLog."
+    }
+    Write-GpMsiLogLine -LogPath $LogPath -Message ("Registered: {0}" -f ([string]::Join(", ", @($registration.Found.Target))))
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed launcher path: {0}" -f $launcherPath)
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed app path: {0}" -f $appPath)
     Write-GpMsiLogLine -LogPath $LogPath -Message ("Installed runtime path: {0}" -f $runtimePath)
@@ -3360,6 +3428,19 @@ function Invoke-GpMsiValidation {
 
     if (Test-Path $launcherPath) {
       throw "Launcher still present after MSI uninstall: $launcherPath"
+    }
+    $leftRegistration = @(Get-GpMsiLeftoverRegistration -Found $registration.Found)
+    if ($leftRegistration.Count -gt 0) {
+      throw "Still registered after MSI uninstall: $([string]::Join(', ', $leftRegistration)). See $uninstallLog."
+    }
+    # Windows Installer removes only what it installed, so these are files the app made there.
+    if (Test-Path -LiteralPath $installPath) {
+      $leftFiles = @(Get-ChildItem -LiteralPath $installPath -Recurse -File -Force | ForEach-Object { [System.IO.Path]::GetRelativePath($installPath, $_.FullName) })
+      if ($leftFiles.Count -gt 0) {
+        $message = "{0} file(s) stay in {1} after uninstalling, such as {2}. The app wrote them there when it ran." -f $leftFiles.Count, $installPath, ([string]::Join(", ", @($leftFiles | Select-Object -First 5)))
+        Write-GpMsiLogLine -LogPath $LogPath -Message ("WARNING: {0}" -f $message)
+        Write-Warning $message
+      }
     }
   } catch {
     if (-not $uninstallTried) {

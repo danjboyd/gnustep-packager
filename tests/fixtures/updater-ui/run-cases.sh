@@ -51,3 +51,15 @@ APP_PID=$!
 w=$(wait_alert 1) && { shot c8-relaunch; press "$w" click:170,140; }; sleep 1; stop
 # Option A (#4462): the unapplied download and its state are gone.
 echo "STATE-AFTER $(ls "$GPUI_STATE" | tr '\n' ' ')" >> "$GPUI_MARKER"
+# 9. A policy refused 1.0.1's installer: the failure has no download button, and
+# automatic checks don't offer 1.0.1 again. A manual check does, with the
+# reason, and 1.0.2 is offered as usual.
+mkdir -p "$OUT/c9-refused.state"
+echo '{"formatVersion": 1, "version": "1.0.1", "backend": "msi", "downloadUrl": "https://example.invalid/a.msi"}' > "$OUT/c9-refused.state/apply-request.json"
+echo '{"formatVersion": 1, "status": "failed", "error": {"exitCode": 1625}}' > "$OUT/c9-refused.state/update-state.json"
+launch c9-refused offer101 auto GPUI_RESET=1
+w=$(wait_alert 1) && { shot c9; press "$w" Return; }; sleep 6; stop
+launch c9-refused-manual offer101 manual
+w=$(wait_alert 1) && shot c9-manual; stop
+launch c9-refused-auto102 offer102 auto
+w=$(wait_alert 1) && press "$w" click:170,140; sleep 1; stop

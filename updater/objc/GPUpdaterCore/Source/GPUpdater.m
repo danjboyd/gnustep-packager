@@ -1,4 +1,5 @@
 #import "GPUpdater.h"
+#import "GPUpdaterApplyOutcome.h"
 #import "GPUpdaterDownload.h"
 #include <string.h>
 #include <stdlib.h>
@@ -127,6 +128,9 @@ typedef NS_ENUM(NSInteger, GPUpdaterErrorCode) {
 - (void)setAutomaticallyChecksForUpdates:(BOOL)enabled;
 - (NSString *)skippedVersion;
 - (void)setSkippedVersion:(NSString *)version;
+- (NSString *)refusedVersion;
+- (NSInteger)refusedExitCode;
+- (void)setRefusedVersion:(NSString *)version exitCode:(NSInteger)exitCode;
 @end
 
 @interface GPUpdater ()
@@ -801,6 +805,25 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
   [_defaults synchronize];
 }
 
+- (NSString *)refusedVersion {
+  return [_defaults stringForKey:[self _key:@"refusedVersion"]];
+}
+
+- (NSInteger)refusedExitCode {
+  return [_defaults integerForKey:[self _key:@"refusedExitCode"]];
+}
+
+- (void)setRefusedVersion:(NSString *)version exitCode:(NSInteger)exitCode {
+  if ([version length] > 0) {
+    [_defaults setObject:version forKey:[self _key:@"refusedVersion"]];
+    [_defaults setInteger:exitCode forKey:[self _key:@"refusedExitCode"]];
+  } else {
+    [_defaults removeObjectForKey:[self _key:@"refusedVersion"]];
+    [_defaults removeObjectForKey:[self _key:@"refusedExitCode"]];
+  }
+  [_defaults synchronize];
+}
+
 - (void)dealloc {
   [_defaults release];
   [_prefix release];
@@ -851,6 +874,25 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
 
 - (void)clearSkippedVersion {
   [_store setSkippedVersion:nil];
+}
+
+- (void)recordFailedInstall:(GPUpdaterApplyOutcome *)outcome {
+  NSString *version = [outcome version];
+  if ([version length] == 0) {
+    return;
+  }
+  if ([outcome refusedByPolicy]) {
+    [_store setRefusedVersion:version exitCode:[outcome installerExitCode]];
+  } else if ([version isEqualToString:[_store refusedVersion]]) {
+    [_store setRefusedVersion:nil exitCode:0];
+  }
+}
+
+- (NSString *)policyRefusalForVersion:(NSString *)version {
+  if ([version length] == 0 || ![version isEqualToString:[_store refusedVersion]]) {
+    return nil;
+  }
+  return GPUpdaterDescribeMSIExitCode([_store refusedExitCode]);
 }
 
 - (BOOL)shouldCheckNow {

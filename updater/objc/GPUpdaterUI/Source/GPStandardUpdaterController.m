@@ -206,6 +206,12 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   BOOL automaticCheck = !_manualCheckInProgress;
   _manualCheckInProgress = NO;
 
+  // A policy on this computer refused this version, and would again. Check
+  // for Updates still offers it, with the reason.
+  if (automaticCheck && [result hasUpdate] && [[self updater] policyRefusalForVersion:[result latestVersion]] != nil) {
+    return;
+  }
+
   if ([[self delegate] respondsToSelector:@selector(standardUpdaterController:shouldPresentResult:automaticCheck:)]) {
     if (![[self delegate] standardUpdaterController:self shouldPresentResult:result automaticCheck:automaticCheck]) {
       return;
@@ -437,6 +443,10 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   }
   if ([message length] == 0) {
     message = [NSString stringWithFormat:@"You are currently running %@.", [result currentVersion]];
+  }
+  NSString *refusal = [[self updater] policyRefusalForVersion:[result latestVersion]];
+  if (refusal != nil) {
+    message = [message stringByAppendingFormat:@"\n\nIt could not be installed last time: %@", GPUpdaterUISentence(refusal)];
   }
 
   // GNUstep's alert panel shows at most three buttons. With release notes,
@@ -727,8 +737,8 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
 }
 
 // An update is installed after the app quits, and when installing fails
-// (msiexec refuses, the AppImage can't be replaced) the app is not started
-// again, so it is reported here, at the next launch.
+// (msiexec refuses, the AppImage can't be replaced) the version still there
+// is started again, and reports it here.
 - (void)_presentPreviousInstallOutcome {
   // An app that runs a process for each window shares the state directory
   // between them, so this leaves alone an update another of them has begun.
@@ -737,6 +747,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
     return;
   }
 
+  [[self updater] recordFailedInstall:outcome];
   [self _presentAlertDeferred:@selector(_runInstallFailedAlert:) withObject:outcome];
 }
 
@@ -745,6 +756,8 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   NSString *version = [outcome version];
   BOOL msi = [[outcome backend] isEqualToString:@"msi"];
   NSString *installer = msi ? @"installer" : @"AppImage";
+  // The policy that refused the installer refuses it opened by hand too.
+  NSURL *downloadURL = [outcome refusedByPolicy] ? nil : [outcome downloadURL];
 
   NSMutableString *message = [NSMutableString string];
   if ([version length] > 0) {
@@ -752,7 +765,7 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   } else {
     [message appendFormat:@"The update was not installed: %@", GPUpdaterUISentence([outcome failureReason])];
   }
-  if ([outcome downloadURL] != nil) {
+  if (downloadURL != nil) {
     [message appendFormat:@"\n\nYou can download the %@ and install it yourself.", installer];
   }
   if ([[outcome logPath] length] > 0) {
@@ -762,14 +775,14 @@ static NSDictionary *GPUpdaterUILoadJSONObject(NSString *path) {
   NSAlert *alert = [[[NSAlert alloc] init] autorelease];
   [alert setMessageText:@"Update Not Installed"];
   [alert setInformativeText:message];
-  if ([outcome downloadURL] != nil) {
+  if (downloadURL != nil) {
     [alert addButtonWithTitle:(msi ? @"Download Installer" : @"Download AppImage")];
   }
   [alert addButtonWithTitle:@"OK"];
   NSInteger response = [alert runModal];
   [GPUpdaterApplyOutcome finishOutcomeInDirectory:[self _helperStateRoot]];
-  if ([outcome downloadURL] != nil && response == NSAlertFirstButtonReturn) {
-    GPUpdaterUIOpenURL([outcome downloadURL]);
+  if (downloadURL != nil && response == NSAlertFirstButtonReturn) {
+    GPUpdaterUIOpenURL(downloadURL);
   }
 }
 
