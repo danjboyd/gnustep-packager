@@ -14,7 +14,8 @@ with relaunch all run in CI and locally (see #108). The dialogs that
 | "Version X is available" | Install Update, Later, Skip This Version (or More…) | prepare, then quit and apply; nothing; store the skipped version |
 | More… | View Changes, Back, Skip This Version | open the release notes through `xdg-open` / the shell |
 | "X is up to date" | OK | nothing |
-| "Update Check Failed" | OK | shows the helper's or the check's error |
+| "Update Check Failed" | OK | shows the check's error |
+| "Update Not Installed" | OK | shows the error of a download, its verification or the restart |
 | "Restart to Finish Updating" | Restart and Install, Later | apply with `--wait-pid`, then quit |
 | Previous-install outcome at the next launch | OK | shows the failure a quit-and-apply left behind |
 
@@ -60,7 +61,7 @@ launch does, and press the dialog buttons with synthetic key events.
 5. More…, then View Changes: `xdg-open` receives the release-notes URL with the
    host's environment (#105's wrapper; a fake `xdg-open` records it).
 6. Refused update: a tampered asset or an altered versionSignature. The helper
-   fails, "Update Check Failed" (or the apply outcome) shows the helper's
+   fails, "Update Not Installed" shows the helper's
    message, and nothing is installed.
 7. No build for this machine (#107): the error names the platform.
 8. Restart to Finish Updating, Later: the update stays prepared, and the next
@@ -109,8 +110,9 @@ Findings, not fixed here:
   Update. Dan chose to keep that (ask #4462, option A) and to delete the
   unapplied download and its state at launch. `run-cases.sh` checks both
   (`STATE-BEFORE`, `STATE-AFTER`).
-- **Wording (case 6).** A verification failure after Install Update is titled
-  "Update Check Failed", though the check itself succeeded.
+- **Wording (case 6), fixed in v0.1.35.** A verification failure after Install
+  Update was titled "Update Check Failed", though the check itself succeeded.
+  It's now "Update Not Installed".
 
 Not run:
 

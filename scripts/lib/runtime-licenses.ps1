@@ -271,6 +271,86 @@ function Get-GpRuntimeLibraryRecord {
   }
 }
 
+# The libraries gnustep-cli-new's Linux toolchains build themselves, and the
+# project each is from. No package manager knows them. The back end is a bundle
+# without an ending.
+$script:GpLinuxToolchainLibraries = [ordered]@{
+  '^libobjc\.so' = @{ Project = "libobjc2"; License = "MIT"; Homepage = "https://github.com/gnustep/libobjc2" }
+  '^lib(dispatch|BlocksRuntime)\.so' = @{ Project = "libdispatch"; License = "Apache-2.0 WITH Swift-exception"; Homepage = "https://github.com/swiftlang/swift-corelibs-libdispatch" }
+  '^libgnustep-base\.so' = @{ Project = "libs-base"; License = "LGPL-2.1-or-later"; Homepage = "https://github.com/gnustep/libs-base" }
+  '^libgnustep-corebase\.so' = @{ Project = "libs-corebase"; License = "LGPL-2.1-or-later"; Homepage = "https://github.com/gnustep/libs-corebase" }
+  '^libgnustep-gui\.so' = @{ Project = "libs-gui"; License = "LGPL-2.1-or-later"; Homepage = "https://github.com/gnustep/libs-gui" }
+  '^libgnustep-back-[0-9]+$' = @{ Project = "libs-back"; License = "LGPL-2.1-or-later"; Homepage = "https://github.com/gnustep/libs-back" }
+}
+
+# The project a library is from, if it's the Linux toolchain's own copy. The
+# licence texts are the toolchain's (share/licenses/<project>) or, as it has
+# none so far, those in this repository (licenses/gnustep).
+function Find-GpLinuxToolchainLibraryOwner {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Packaged,
+    # File name -> its paths in the toolchain.
+    [hashtable]$ToolchainFiles = @{},
+    [hashtable]$Commits = @{},
+    [string]$ToolchainRoot,
+    [string]$SuppliedRoot = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "licenses/gnustep")
+  )
+
+  $name = [System.IO.Path]::GetFileName($Packaged)
+  $pattern = @($script:GpLinuxToolchainLibraries.Keys | Where-Object { $name -cmatch $_ }) | Select-Object -First 1
+  if ($null -eq $pattern) {
+    return $null
+  }
+  $known = $script:GpLinuxToolchainLibraries[$pattern]
+  # A stage may have the file under the name of a link to it, or the reverse.
+  $candidates = @($ToolchainFiles.Keys | Where-Object { $_ -cmatch $pattern } | ForEach-Object { $ToolchainFiles[$_] })
+  if (@($candidates | Where-Object { Test-GpSameLibrary -Packaged $Packaged -Installed $_ }).Count -eq 0) {
+    return $null
+  }
+  $directory = Join-Path $ToolchainRoot "share/licenses/$($known.Project)"
+  $files = @(Get-ChildItem -LiteralPath $directory -File -ErrorAction SilentlyContinue | Sort-Object -Property Name | ForEach-Object { $_.FullName })
+  $supplied = $null
+  if ($files.Count -eq 0) {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $SuppliedRoot $known.Project) -File | Sort-Object -Property Name | ForEach-Object { $_.FullName })
+    $supplied = [string](Get-Content -Raw -LiteralPath (Join-Path $SuppliedRoot "versions.json") | ConvertFrom-Json -AsHashtable)[$known.Project]
+  }
+  return [pscustomobject]@{
+    Package = $known.Project
+    Origin = "toolchain"
+    Detail = @{ Version = $Commits[$known.Project]; License = $known.License; Homepage = $known.Homepage; SourcePackage = $null; SourceVersion = $null }
+    Files = $files
+    SuppliedVersion = $supplied
+  }
+}
+
+# The toolchain's files that Find-GpLinuxToolchainLibraryOwner looks at, and the
+# commit of each project, which is in the toolchain's source-lock.json.
+function Get-GpLinuxToolchainLibraryIndex {
+  param(
+    [string]$Root
+  )
+
+  $index = [pscustomobject]@{ Files = @{}; Commits = @{} }
+  if ([string]::IsNullOrWhiteSpace($Root)) {
+    return $index
+  }
+  $lockPath = Join-Path $Root "source-lock.json"
+  if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
+    return $index
+  }
+  foreach ($component in @((Get-Content -Raw -LiteralPath $lockPath | ConvertFrom-Json -AsHashtable)["components"])) {
+    $index.Commits[[string]$component["name"]] = [string]$component["revision"]
+  }
+  foreach ($file in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter "lib*")) {
+    if (@($script:GpLinuxToolchainLibraries.Keys | Where-Object { $file.Name -cmatch $_ }).Count -gt 0) {
+      if (-not $index.Files.ContainsKey($file.Name)) { $index.Files[$file.Name] = [System.Collections.Generic.List[string]]::new() }
+      $index.Files[$file.Name].Add($file.FullName) | Out-Null
+    }
+  }
+  return $index
+}
+
 # "libobjc" for libobjc.so.4.6, "zlib1" for zlib1.dll.
 function Get-GpLibraryBaseName {
   param(
@@ -336,7 +416,7 @@ function Copy-GpRuntimeLibraryLicenses {
     [string]$CommonLicenseRoot = "/usr/share/common-licenses"
   )
 
-  $pattern = if ($Platform -eq "windows") { '\.dll$' } else { '\.so(\.[0-9.]+)?$' }
+  $pattern = if ($Platform -eq "windows") { '\.dll$' } else { '\.so(\.[0-9.]+)?$|^libgnustep-back-[0-9]+$' }
   $libraries = @(Get-ChildItem -LiteralPath $PackageRoot -Recurse -File -Force |
     Where-Object { $_.Name -match $pattern -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
     Sort-Object -Property FullName)
@@ -348,6 +428,10 @@ function Copy-GpRuntimeLibraryLicenses {
   $names = [string[]]@($libraries | ForEach-Object { $_.Name } | Sort-Object -Unique)
   $pacmanIndexes = @()
   $dpkgCandidates = @{}
+  $toolchainIndex = $null
+  if ($Platform -eq "linux") {
+    $toolchainIndex = Get-GpLinuxToolchainLibraryIndex -Root $ToolchainRoot
+  }
   if ($Platform -eq "windows") {
     $pacmanPath = Get-GpMsys2PacmanPath
     $pacmanIndexes = @(
@@ -389,6 +473,9 @@ function Copy-GpRuntimeLibraryLicenses {
         $owner = [pscustomobject]@{ Package = $same[0].Package; Origin = "installed"; Detail = $null; Files = @($copyright | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) }
       }
     }
+    if ($null -eq $owner -and $Platform -eq "linux") {
+      $owner = Find-GpLinuxToolchainLibraryOwner -Packaged $library.FullName -ToolchainFiles $toolchainIndex.Files -Commits $toolchainIndex.Commits -ToolchainRoot $ToolchainRoot
+    }
     $found.Add([pscustomobject]@{ File = $library; Owner = $owner }) | Out-Null
     if ($null -eq $owner) {
       $missing.Add($library.Name) | Out-Null
@@ -407,8 +494,9 @@ function Copy-GpRuntimeLibraryLicenses {
   }
 
   $details = @{}
-  if ($Platform -eq "linux" -and $owned.Count -gt 0) {
-    $details = Get-GpInstalledPackageDetails -Packages ([string[]]@($owned.Keys))
+  $dpkgPackages = [string[]]@($owned.Keys | Where-Object { $null -eq $owned[$_].Detail })
+  if ($Platform -eq "linux" -and $dpkgPackages.Count -gt 0) {
+    $details = Get-GpInstalledPackageDetails -Packages $dpkgPackages
   }
   $records = @($found | ForEach-Object { Get-GpRuntimeLibraryRecord -PackageRoot $PackageRoot -File $_.File -Owner $_.Owner -Details $details })
   if ($owned.Count -eq 0) {
@@ -454,7 +542,11 @@ function Copy-GpRuntimeLibraryLicenses {
       default { "Provides $provided. The licence texts are from version $($detail.Version), which may differ from the bundled one" }
     }
     if ($null -ne $owned[$package].SuppliedVersion) {
-      $source = "Provides $provided. MSYS2's package has no licence texts; these are from the project's $($owned[$package].SuppliedVersion) source release"
+      $source = if ($Platform -eq "windows") {
+        "Provides $provided. MSYS2's package has no licence texts; these are from the project's $($owned[$package].SuppliedVersion) source release"
+      } else {
+        "GNUstep toolchain, which provided $provided. It has no licence texts; these are from the project's commit $($owned[$package].SuppliedVersion)"
+      }
     }
     $entries.Add([pscustomobject]@{
       Name = $plainName
@@ -498,4 +590,27 @@ function Get-GpMissingLicenseWarning {
     if (@($WithoutText).Count -gt 0) { "The package has no licence file: {0}." -f [string]::Join(", ", $WithoutText) }
   )
   return ("No licence text was found for {0} runtime librar{1} in this package. {2} Unless your own notices cover them, stage their licence files and list them in compliance.runtimeNotices." -f $count, $(if ($count -eq 1) { "y" } else { "ies" }), [string]::Join(" ", $reasons))
+}
+
+# Warns about the libraries without a licence text, or throws when the manifest
+# sets compliance.requireLicenseTexts. Returns the log line, or $null when every
+# library has its text.
+function Assert-GpRuntimeLicenseTexts {
+  param(
+    [Parameter(Mandatory = $true)]
+    [System.Collections.IDictionary]$Manifest,
+    [Parameter(Mandatory = $true)]
+    [psobject]$Licenses
+  )
+
+  $message = Get-GpMissingLicenseWarning -Missing $Licenses.Missing -WithoutText $Licenses.WithoutText
+  if ($null -eq $message) {
+    return $null
+  }
+  $compliance = $Manifest["compliance"]
+  if ($compliance -is [System.Collections.IDictionary] -and $compliance["requireLicenseTexts"] -eq $true) {
+    throw ("{0} The build stops because compliance.requireLicenseTexts is true." -f $message)
+  }
+  Write-Warning $message -WarningAction Continue
+  return ("WARNING: " + $message)
 }

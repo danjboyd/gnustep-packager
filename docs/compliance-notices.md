@@ -45,13 +45,19 @@ needed.
   have no licence files. The packager carries those texts itself, from each
   project's source release ([licenses/msys2](../licenses/README.md)), and the
   notice says so.
+- On Linux, libobjc2, libdispatch and the GNUstep libraries come from the
+  gnustep-cli-new toolchain in `GP_GNUSTEP_CLI_ROOT`, not from `dpkg`. They are
+  matched to that toolchain's own files. It ships no licence files so far, so
+  the packager carries the projects' own texts
+  ([licenses/gnustep](../licenses/README.md)).
 - That package's licence files go to `metadata/licenses/runtime/<package>/`
   (under your `payload.metadataRoot`), and `THIRD-PARTY-NOTICES.txt` lists the
   package. Debian's copyright files refer to longer texts, which go to
   `metadata/licenses/runtime/common-licenses/`.
 - Libraries with no match, and those whose package has no licence file, are
-  listed in a warning, which doesn't fail the build. They include your own
-  libraries, and those from a toolchain that no package owns.
+  listed in a warning. Set `compliance.requireLicenseTexts: true` to fail the
+  build instead, so a new library can't slip in without its text. They include
+  your own libraries, and those from a toolchain that no package owns.
   Stage their licence files and list them in `compliance.runtimeNotices`,
   unless your notices already cover them. A notice takes a library out of the
   warning if its `libraries` has it, or if the notice or its file is named after
@@ -105,9 +111,55 @@ mimalloc from Alpine Linux, whose licences don't ask for source; its
 It downloads the source packages from MSYS2, Launchpad or snapshot.debian.org
 and stops if any is missing, with a list. With `-AllowMissing` it writes the
 archive anyway, and `SOURCES.md` inside names what isn't there. Add that
-yourself. For now that includes the GNUstep libraries that a gnustep-cli-new
-toolchain builds or patches, and any library you build yourself and don't own.
+yourself, such as any library you build yourself and don't own. The GNUstep
+libraries that a gnustep-cli-new toolchain builds or patches need that
+toolchain's source archive, described below.
 A Windows toolchain's GNUstep libraries are collected if they are MSYS2's own
 unchanged builds, which the provenance file records as `msys2Build`.
 
 A package that never leaves your organization doesn't need this.
+
+### The toolchain's own source archive
+
+`-ToolchainSources path/SOURCES.json` takes the libraries a toolchain built from
+its source archive, which has to be in the same folder. gnustep-cli-new plans to
+publish both files with its releases; no release has them yet. Give several paths,
+separated by commas, if the packages were built with different toolchains.
+
+A library counts as the toolchain's when its SHA-256 is in `SOURCES.json`, or
+its ELF build ID, which survives stripping. The version never decides: a patched
+GNUstep GUI has the same version as MSYS2's own. Every file taken is checked
+against its SHA-256.
+
+```json
+{
+  "formatVersion": 1,
+  "release": "v0.1.18",
+  "target": "linux-ubuntu2404-amd64-clang",
+  "archive": "gnustep-sources-v0.1.18-linux-ubuntu2404-amd64-clang.tar",
+  "recipes": [{ "path": "recipes/build-toolchain.sh", "sha256": "..." }],
+  "inputs": {
+    "libs-base": {
+      "path": "upstream/libs-base-d898f703e618.tar.gz",
+      "sha256": "...",
+      "url": "https://github.com/gnustep/libs-base",
+      "commit": "d898f703e618b86f9b7ecb0f05a257cb6ed3ffac",
+      "license": "LGPL-2.1-or-later",
+      "patches": [{ "path": "patches/libs-base/0001-example.patch", "sha256": "..." }]
+    }
+  },
+  "artifacts": [
+    {
+      "name": "gnustep-toolchain-linux-ubuntu2404-amd64-clang-0.1.18.tar.gz",
+      "sha256": "...",
+      "files": [
+        { "path": "Local/Library/Libraries/libgnustep-base.so.1.31.1", "sha256": "...", "buildId": "...", "inputs": ["libs-base"] }
+      ]
+    }
+  ]
+}
+```
+
+Paths are those inside the archive, below its one top folder. `patches` are in
+the order they're applied. An input without a commit, such as an MSYS2 source
+package, has a `version` instead. `recipes` always go along.

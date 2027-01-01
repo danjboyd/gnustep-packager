@@ -466,7 +466,7 @@ Describe "Updater helper runtime" {
 
     $result = Invoke-GpTestPrepare -PublicEDKey $script:testPublicEDKey -EdSignature $script:msiEdSignature -WorkingFolder ("a" * 240)
     $result.State["status"] | Should -Not -Be "readyToApply"
-    Get-GpTestStateError -State $result.State | Should -Match "too long a path for Windows"
+    Get-GpTestStateError -State $result.State | Should -Match "too long a path for Windows: [^/]+$"
   }
 
   # Windows gives main() its arguments in the ANSI code page. That has the

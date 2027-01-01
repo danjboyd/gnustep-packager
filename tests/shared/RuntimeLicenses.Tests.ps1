@@ -179,9 +179,11 @@ Describe "Licence texts of runtime libraries" {
   }
 
   It "has a source version for each package whose licence files it carries" {
-    $folder = Join-Path $script:repoRoot "licenses/msys2"
-    $versions = Get-Content -Raw -LiteralPath (Join-Path $folder "versions.json") | ConvertFrom-Json -AsHashtable
-    @($versions.Keys | Sort-Object) | Should -Be @(Get-ChildItem -LiteralPath $folder -Directory | ForEach-Object { $_.Name } | Sort-Object)
+    foreach ($folder in @("licenses/msys2", "licenses/gnustep")) {
+      $folder = Join-Path $script:repoRoot $folder
+      $versions = Get-Content -Raw -LiteralPath (Join-Path $folder "versions.json") | ConvertFrom-Json -AsHashtable
+      @($versions.Keys | Sort-Object) | Should -Be @(Get-ChildItem -LiteralPath $folder -Directory | ForEach-Object { $_.Name } | Sort-Object)
+    }
   }
 
   It "leaves the libraries a notice covers out of the warning" {
@@ -295,5 +297,50 @@ Describe "Licence texts of runtime libraries" {
     $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "windows"
     @($result.Entries).Count | Should -Be 0
     Get-GpMissingLicenseWarning -Missing $result.Missing | Should -BeNullOrEmpty
+  }
+
+  It "supplies the texts of the libraries a Linux toolchain built" {
+    $toolchain = Join-Path $script:root "toolchain"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "source-lock.json") -Text '{"components": [{"name": "libs-base", "revision": "abc123"}, {"name": "libs-back", "revision": "def456"}]}'
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "Local/Library/Libraries/libgnustep-base.so.1.31.1") -Text "base"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "Local/Library/Bundles/libgnustep-back-032.bundle/libgnustep-back-032") -Text "back"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "Local/Library/Libraries/libgnustep-gui.so.0.32.0") -Text "gui"
+    New-GpLicenseTestFile -Path (Join-Path $toolchain "share/licenses/libs-back/COPYING.LIB") -Text "the toolchain's own text"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "usr/lib/libgnustep-base.so.1.31") -Text "base"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "usr/lib/libgnustep-gui.so.0.32") -Text "someone else's build"
+    New-GpLicenseTestFile -Path (Join-Path $script:package "usr/bundle/libgnustep-back-032") -Text "back"
+    Mock Get-Command { $null } -ParameterFilter { $Name -eq "dpkg" }
+
+    $result = Copy-GpRuntimeLibraryLicenses -PackageRoot $script:package -LicenseDirectory "licenses" -Platform "linux" -ToolchainRoot $toolchain
+
+    @($result.Entries).Name | Should -Be @("libs-back", "libs-base")
+    $result.Entries[1].Version | Should -Be "abc123"
+    $result.Entries[1].License | Should -Be "LGPL-2.1-or-later"
+    $result.Entries[1].Source | Should -Match "libgnustep-base\.so\.1\.31\. It has no licence texts; these are from the project's commit [0-9a-f]{40}"
+    $result.Entries[0].Source | Should -Match "libgnustep-back-032 and these licence texts"
+    Get-Content -Raw (Join-Path $script:package "licenses/runtime/libs-back/COPYING.LIB") | Should -Be "the toolchain's own text"
+    Get-Content -Raw (Join-Path $script:package "licenses/runtime/libs-base/COPYING.LIB") | Should -Match "GNU LESSER GENERAL PUBLIC LICENSE"
+    $result.Missing | Should -Be @("libgnustep-gui.so.0.32")
+    $record = $result.Libraries | Where-Object { $_.path -eq "usr/lib/libgnustep-base.so.1.31" }
+    $record.origin | Should -Be "toolchain"
+    $record.package | Should -Be "libs-base"
+    $record.sourcePackage | Should -BeNullOrEmpty
+  }
+
+  It "warns about a library without a text, or fails with compliance.requireLicenseTexts" {
+    $licenses = [pscustomobject]@{ Missing = @("a.dll"); WithoutText = @() }
+    Assert-GpRuntimeLicenseTexts -Manifest @{} -Licenses $licenses 3>$null | Should -Match "^WARNING: .*a\.dll"
+    Assert-GpRuntimeLicenseTexts -Manifest @{ compliance = @{ requireLicenseTexts = $false } } -Licenses $licenses 3>$null | Should -Match "^WARNING: "
+    $required = @{ compliance = @{ requireLicenseTexts = $true } }
+    { Assert-GpRuntimeLicenseTexts -Manifest $required -Licenses $licenses } | Should -Throw "*a.dll*compliance.requireLicenseTexts is true*"
+    Assert-GpRuntimeLicenseTexts -Manifest $required -Licenses ([pscustomobject]@{ Missing = @(); WithoutText = @() }) | Should -BeNullOrEmpty
+  }
+
+  It "uses compliance.requireLicenseTexts in both backends and the schema" {
+    foreach ($backend in @("msi", "appimage")) {
+      Get-Content -Raw -LiteralPath (Join-Path $script:repoRoot "backends/$backend/lib/$backend.ps1") | Should -Match 'Assert-GpRuntimeLicenseTexts -Manifest \$Context\.Manifest -Licenses \$runtimeLicenses'
+    }
+    $schema = Get-Content -Raw -LiteralPath (Join-Path $script:repoRoot "schemas/gnustep-packager.schema.json") | ConvertFrom-Json
+    $schema.properties.compliance.properties.requireLicenseTexts.type | Should -Be "boolean"
   }
 }

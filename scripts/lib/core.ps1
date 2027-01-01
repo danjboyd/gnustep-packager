@@ -2129,6 +2129,9 @@ function Test-GpManifest {
       Add-Issue "compliance must be an object when present."
     } else {
       $compliance = $Manifest["compliance"]
+      if ($compliance.Contains("requireLicenseTexts") -and -not ($compliance["requireLicenseTexts"] -is [bool])) {
+        Add-Issue "compliance.requireLicenseTexts must be true or false."
+      }
       if ($compliance.Contains("runtimeNotices")) {
         foreach ($entry in @($compliance["runtimeNotices"])) {
           if (-not ($entry -is [System.Collections.IDictionary])) {

@@ -47,6 +47,7 @@ Example:
     "channel": "stable",
     "minimumCheckIntervalHours": 24,
     "startupDelaySeconds": 15,
+    "publicEDKey": "<your base64 Ed25519 public key>",
     "github": {
       "owner": "example-org",
       "repo": "my-gnustep-app",
@@ -72,6 +73,15 @@ Example:
   }
 }
 ```
+
+`publicEDKey` is required: packaging fails without it. Make an Ed25519 key pair
+for the app, put the public half here and keep the private half as a secret of
+your release job. After packaging, that job signs every asset in the feed. An
+app refuses an update that isn't signed with its key. See
+[updater-release-publishing.md](updater-release-publishing.md#signing-the-feed).
+
+For files on your own server instead of GitHub, see
+[update-feed-contract.md](update-feed-contract.md#self-hosted-updates).
 
 The package step will then emit:
 
@@ -151,8 +161,8 @@ if (!GPUpdaterCaptureLaunchArguments(argc, argv)) {
 ```
 
 - `launch.arguments` from the manifest are left out, since the new version's
-  `AppRun` adds its own. That needs an AppImage built with this version of the
-  packager or later.
+  `AppRun` adds its own. That needs an AppImage built with packager v0.1.29 or
+  later.
 - It fails for more than 128 arguments, one over 32 KiB, more than 64 KiB in
   all, or text that isn't UTF-8. The app then restarts without arguments.
 - Until the next launch clears them, the arguments are in the update's plan and
@@ -207,9 +217,6 @@ That lets AppImageLauncher, AppImageUpdate, and Gear participate without
 becoming hard requirements.
 
 ## Known Limits
-- The Objective-C updater components are committed here, but this host did not
-  have GNUstep development headers installed, so the ObjC layers were not
-  build-verified in this environment.
 - The helper's download progress is machine-readable, but the default helper
   implementation currently reports phase transitions plus completion rather than
   streaming byte-by-byte progress.

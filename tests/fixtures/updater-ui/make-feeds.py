@@ -1,9 +1,18 @@
-import base64, hashlib, json, os, sys
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives import serialization
+# Writes the dialog cases' feeds and payloads, signed with the published test
+# key by the openssl program (3.0 or later).
+import base64, hashlib, json, os, subprocess, sys, tempfile
 root = sys.argv[1]
-key = Ed25519PrivateKey.from_private_bytes(b"gnustep-packager test key, never")
-pub = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+# A PKCS#8 wrapper around the 32-byte Ed25519 seed.
+KEY = bytes.fromhex("302e020100300506032b657004220420") + b"gnustep-packager test key, never"
+def sign(data):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, content in (("key", KEY), ("data", data)):
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(content)
+        return subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-keyform", "DER", "-inkey", "key", "-in", "data"],
+                              cwd=folder, check=True, stdout=subprocess.PIPE).stdout
+pub = base64.b64encode(subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+                                      input=KEY, check=True, stdout=subprocess.PIPE).stdout[-32:]).decode()
 ID = "org.example.UpdaterFixture"
 def asset(version, payload_name, platform="linux-x64", tamper=False):
     path = os.path.join(root, payload_name)
@@ -14,8 +23,8 @@ def asset(version, payload_name, platform="linux-x64", tamper=False):
     msg = "\n".join(["gnustep-packager-update-v1", ID, version, "stable", platform, sha]).encode()
     return {"backend": "appimage", "platform": platform, "kind": "appimage", "name": payload_name,
             "url": "file://" + path, "sha256": sha, "sizeBytes": len(data),
-            "edSignature": base64.b64encode(key.sign(signed)).decode(),
-            "versionSignature": base64.b64encode(key.sign(msg)).decode()}
+            "edSignature": base64.b64encode(sign(signed)).decode(),
+            "versionSignature": base64.b64encode(sign(msg)).decode()}
 def release(version, notes=False, **kw):
     r = {"version": version, "tag": "v" + version, "assets": [asset(version, "UpdaterFixture-%s%s.AppImage" % (version, "-" + kw.get("platform", "x") if "platform" in kw else ("-tampered" if kw.get("tamper") else "")), **kw)]}
     if notes:

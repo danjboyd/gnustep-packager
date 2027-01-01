@@ -31,6 +31,24 @@ The generated feed sidecar already contains:
 - asset SHA-256
 - backend-specific metadata such as `msiVersion` or AppImage `updateInformation`
 
+It isn't signed yet. That is your release job's part.
+
+## Signing The Feed
+Every asset in a published feed needs two Ed25519 signatures, made with the
+private half of the manifest's `updates.publicEDKey`:
+
+- `edSignature`, over the asset file's bytes
+- `versionSignature`, over the package id, version, channel, platform and hash
+
+An app refuses an update without them. gnustep-packager doesn't sign, so that
+the private key stays a secret of your release job.
+[update-feed-contract.md](update-feed-contract.md#feed-document) gives the exact
+message, and [a test vector](update-feed-contract.md#test-vector) to check your
+signing script against.
+
+Sign after the last change to a file. Code-signing an MSI changes its bytes, so
+it comes first.
+
 ## Recommended Publishing Model
 Use two publication surfaces:
 
@@ -74,9 +92,10 @@ The recommended downstream flow is:
 1. package Windows MSI with the reusable workflow
 2. package Linux AppImage with the reusable workflow
 3. download the uploaded package artifacts
-4. publish the release assets to GitHub Releases
-5. copy the generated `.update-feed.json` files to your stable feed URLs
-6. deploy those feed URLs to GitHub Pages
+4. sign every asset in the generated `.update-feed.json` files
+5. publish the release assets to GitHub Releases
+6. copy the signed `.update-feed.json` files to your stable feed URLs
+7. deploy those feed URLs to GitHub Pages
 
 An end-to-end example lives at:
 
@@ -129,6 +148,8 @@ one installed on the computer.
 ## Release Checklist
 - The manifest `package.version` or release override matches the Git tag.
 - MSI artifacts are signed before release publication.
+- Every asset in the feeds has an `edSignature` and a `versionSignature`, and a
+  copy of the app offers and installs the update from the signed feed.
 - AppImage `.zsync` sidecars are published together with the `.AppImage`.
 - The stable feed URLs point at the newest channel document.
 - The feed URLs configured in the manifest match the actual published Pages

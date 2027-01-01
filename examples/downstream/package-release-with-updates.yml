@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   package-windows:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.34
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.35
     with:
       manifest-path: packaging/package.manifest.json
       backend: msi
@@ -28,7 +28,7 @@ jobs:
       sign_pfx_password: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
 
   package-linux:
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.34
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.35
     with:
       manifest-path: packaging/package.manifest.json
       backend: appimage
@@ -57,6 +57,23 @@ jobs:
         with:
           name: my-gnustep-app-linux-packages
           path: dist/linux
+
+      # The packager doesn't sign feeds. Use a script of your own, with the
+      # private half of updates.publicEDKey, and check it against the test
+      # vector in gnustep-packager's docs/update-feed-contract.md.
+      - name: Sign The Update Feeds
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python3 packaging/ci/sign-update-feed.py dist/windows/*.update-feed.json
+          python3 packaging/ci/sign-update-feed.py dist/linux/*.update-feed.json
+
+      # An app refuses an unsigned update, so don't publish one.
+      - name: Check That Every Asset Is Signed
+        run: |
+          for feed in dist/windows/*.update-feed.json dist/linux/*.update-feed.json; do
+            jq -e '[.releases[].assets[] | (.edSignature // "") != "" and (.versionSignature // "") != ""] | length > 0 and all' "$feed"
+          done
 
       - name: Stage Release Assets And Feeds
         shell: bash

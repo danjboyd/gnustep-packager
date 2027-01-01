@@ -92,6 +92,10 @@ Important fields:
 - `stageRoot`
 - `appRoot`
 - `runtimeRoot`
+- `metadataRoot`: where notices, icons and reports go
+- `runtimeSeedPaths`: runtime files the MSI backend also follows for DLLs, for
+  tools or bundles the app loads by itself. See
+  [msi-runtime-policy.md](msi-runtime-policy.md#dependency-closure).
 
 ## `launch`
 Describes how the packaged app starts from the staged payload.
@@ -401,7 +405,10 @@ Logical desktop integrations that backends may map differently.
 Examples:
 - shortcut names
 - menu categories
-- file associations
+- file associations: `fileAssociations: [{"kind": "extension", "value": ".md",
+  "description": "Markdown document"}]`. `kind` is `extension` or `mime`. See
+  [the MSI backend](../backends/msi/README.md) and
+  [appimage-metadata-mapping.md](appimage-metadata-mapping.md).
 - URL schemes: `urlSchemes: [{"scheme": "myapp", "description": "MyApp link"}]`
   makes the app open `myapp:` links. The app gets the whole URL as a launch
   argument, which gnustep-gui treats as a file to open: the app's delegate must
@@ -426,6 +433,9 @@ Important fields:
 - `runtimeNotices[].homepage`
 - `runtimeNotices[].stageRelativePath`
 - `runtimeNotices[].libraries`
+- `requireLicenseTexts`: fail an MSI or AppImage build when a packaged library
+  has no licence text, instead of warning. Default: `false`. See
+  [compliance-notices.md](compliance-notices.md#runtime-library-licences).
 
 ## `backends`
 Backend-specific toggles and settings.
@@ -570,8 +580,7 @@ top. The display depends on what asked for the launch:
   you have none, as on a build server, the app is launched with no display.
   Display variables and `XDG_RUNTIME_DIR` in `smoke.environment` are ignored.
 
-So
-the app can't use a GNUstep tool, services cache or defaults from the build
+So the app can't use a GNUstep tool, services cache or defaults from the build
 machine. The smoke launch fails when the app's output shows a missing runtime
 component or an exception (for example `Unable to find the make_services
 tool`, an uncaught exception, `error while loading shared libraries`), even

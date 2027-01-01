@@ -105,6 +105,7 @@ server, see [updater-release-publishing.md](updater-release-publishing.md#self-h
     "channel": "stable",
     "minimumCheckIntervalHours": 24,
     "startupDelaySeconds": 15,
+    "publicEDKey": "<your base64 Ed25519 public key>",
     "github": {
       "owner": "example-org",
       "repo": "sample-app",
@@ -319,8 +320,8 @@ AppImage feeds add AppImage-native fields:
 
 Each asset's `platform` names the machines it runs on: `linux-x64`,
 `linux-arm64`, `windows-x64`, `windows-arm64`, or `macos` for DMG. The
-packager sets it from the architecture the backend builds for. Both the
-AppImage and MSI backends build x64 only so far.
+packager sets it from the architecture the backend builds for. AppImages are
+x64 or arm64; MSIs are x64 only so far.
 
 The updater takes the asset whose backend and platform match the running
 machine exactly, wherever it is in the release. An asset with no `platform`,
