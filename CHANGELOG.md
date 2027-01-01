@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.1.35
+
+### Upgrading
+Change `@v0.1.34` to `@v0.1.35` in your `uses:` lines. No manifest has to
+change. AppImages get a few more licence texts. If your manifest has notices
+only for the toolchain's GNUstep libraries, you can remove them.
+
 ### Added
 - AppImages get the licence texts of the libraries the gnustep-cli-new toolchain
   builds itself: GNUstep Base, CoreBase, GUI and Back, libobjc2 and libdispatch.
@@ -22,6 +29,8 @@
 ### Fixed
 - Updater: the Windows error about a download path that is too long shows the
   path with backslashes only.
+- `collect-sources.ps1` takes several files separated by commas when it is run
+  with `pwsh -File`, which passes them as one text.
 
 ## v0.1.34
 

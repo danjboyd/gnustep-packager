@@ -223,6 +223,13 @@ Describe "Collecting the source of bundled libraries" {
     $report | Should -Not -Match "Not in this archive"
   }
 
+  It "reads a list with commas, as pwsh -File passes it, and names the libraries it took" {
+    $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "ubuntu 24.04" -Libraries @(New-GpTestToolchainLibrary "libgnustep-base.so.1.31" "aa" "")
+    $sources = New-GpTestToolchainSources
+    $said = & $script:collect -ToolchainSources "$sources, $sources" -Provenance $provenance -OutputPath $script:archive -Msys2SourceUrl "$($script:site)/msys2" -LaunchpadUrl "$($script:site)/lp" -DebianSnapshotUrl "$($script:site)/debian" -LauncherUrl "$($script:site)/launcher" 6>&1 | Out-String
+    $said | Should -Match "Source of GNUstep toolchain .*libs-base"
+  }
+
   It "names a toolchain library that no given toolchain built" {
     $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "ubuntu 24.04" -Libraries @((New-GpTestToolchainLibrary "libgnustep-base.so.1.31" "cc" "b9"))
     { Invoke-GpTestCollect -Provenance $provenance } | Should -Throw "*libgnustep-base.so.1.31*-ToolchainSources*"

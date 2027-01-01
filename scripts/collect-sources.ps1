@@ -46,6 +46,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib/core.ps1")
 
+# "pwsh -File" passes a list as one text with commas.
+function Split-GpPathList {
+  param([string[]]$Paths)
+
+  foreach ($path in $Paths) {
+    if ($path.Contains(",") -and -not (Test-Path -LiteralPath $path)) { $path.Split(",").Trim() | Where-Object { $_ } } else { $path }
+  }
+}
+$Provenance = @(Split-GpPathList -Paths $Provenance)
+$ToolchainSources = @(Split-GpPathList -Paths $ToolchainSources)
+
 # A toolchain may have built these itself, or with its own patches under MSYS2's
 # version number. Then the source of that version is not theirs, so they need
 # the provenance file's word that the library is MSYS2's own build.
@@ -259,7 +270,7 @@ try {
 
   foreach ($toolchain in $toolchains) {
     if ($toolchain.Used.Count -eq 0) { continue }
-    Write-Host "Source of GNUstep toolchain $($toolchain.Name) ($([string]::Join(', ', $toolchain.Used.Keys)))"
+    Write-Host "Source of GNUstep toolchain $($toolchain.Name) ($(@($toolchain.Used.Keys) -join ', '))"
     $folder = Ensure-GpDirectory -Path (Join-Path (Join-Path $tree "toolchain") $toolchain.Name)
     $lines = [System.Collections.Generic.List[string]]::new()
     try {
