@@ -153,7 +153,8 @@ dependencies such as `mingw-w64-clang-x86_64-cmark`, either directly under
 ## Linux AppImage Onboarding
 For the AppImage backend, the consumer should:
 
-1. build on a Linux x64 host with PowerShell 7+
+1. build on a Linux x64 host with PowerShell 7+ (or an arm64 one, for an arm64
+   AppImage)
 2. stage a self-contained payload under `app/`, `runtime/`, and `metadata/`
 3. stage a packaged `.png` icon and point `backends.appimage.iconRelativePath`
    at it
@@ -214,9 +215,12 @@ Once packaging works locally, an app can opt into the updater companion path:
 
 1. enable the manifest `updates` block
 2. configure stable backend feed URLs
-3. ship `GPUpdaterCore`
-4. optionally ship `GPUpdaterUI` and `gp-update-helper`
-5. publish the generated `.update-feed.json` sidecars to stable feed URLs
+3. make an Ed25519 key pair, set `updates.publicEDKey` to the public half, and
+   sign the feed in your release job; packaging fails without the key
+4. ship `GPUpdaterCore`
+5. ship `gp-update-helper`, which installs the updates, and optionally
+   `GPUpdaterUI`
+6. publish the signed `.update-feed.json` sidecars to stable feed URLs
 
 Recommended updater docs:
 
@@ -231,7 +235,7 @@ Recommended updater docs:
 {
   "profiles": ["gnustep-gui", "gnustep-cmark"],
   "packagedDefaults": {
-    "defaultTheme": "WinUXTheme",
+    "defaultTheme": "WinUITheme",
     "appDomain": {
       "values": {
         "MyGNUstepAppFirstRunComplete": true
@@ -253,14 +257,20 @@ Recommended updater docs:
   "compliance": {
     "runtimeNotices": [
       {
-        "name": "GNUstep Base",
-        "license": "LGPL-2.1-or-later",
-        "stageRelativePath": "metadata/licenses/gnustep-base.txt"
+        "name": "MyParser",
+        "license": "MIT",
+        "stageRelativePath": "metadata/licenses/myparser.txt",
+        "libraries": ["libmyparser"]
       }
     ]
   }
 }
 ```
+
+The packager adds the licence texts of MSYS2, Ubuntu and Debian packages and of
+GNUstep itself. Declare notices only for what it can't know, such as a library
+you built yourself; the build warns about each one without a text. See
+[compliance-notices.md](compliance-notices.md#runtime-library-licences).
 
 ## Recommended First Run
 
@@ -271,6 +281,11 @@ Recommended updater docs:
   -InstallHostDependencies `
   -RunSmoke
 ```
+
+MSI validation installs the package on the machine it runs on, starts the app
+and uninstalls it. It refuses when the app is already installed there. On your
+own computer, add `-SkipBackendValidation` to build the MSI without installing
+it.
 
 Manifest-declared host dependencies are implemented for shared local preflight,
 remote-host validation, and reusable-workflow setup in the current repo state.

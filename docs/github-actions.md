@@ -187,6 +187,8 @@ Primary inputs:
 - `gnustep-cli-bootstrap-sha256`
 - `gnustep-cli-bootstrap-ps1-sha256`
 - `gnustep-cli-root`
+- `toolchain-variant`: `stock` (the default) or `patched`. See
+  [gnustep-cli-new-integration.md](gnustep-cli-new-integration.md#the-patched-windows-toolchain-toolchain-variant).
 - `preflight-shell`
 - `preflight-command`
 - `run-validation`
@@ -393,10 +395,12 @@ The reusable workflow stops at packaging, validation, and artifact upload.
 For updater-enabled apps, add a downstream release job that:
 
 1. downloads the `-packages` artifacts
-2. publishes `.msi`, `.AppImage`, and `.zsync` outputs to GitHub Releases
-3. copies the generated `.update-feed.json` files to stable feed URLs such as
+2. signs every asset in the generated `.update-feed.json` files; apps refuse an
+   update without the signatures
+3. publishes `.msi`, `.AppImage`, and `.zsync` outputs to GitHub Releases
+4. copies the signed `.update-feed.json` files to stable feed URLs such as
    `updates/windows/stable.json` and `updates/linux/stable.json`
-4. deploys those feed URLs through GitHub Pages or another static host
+5. deploys those feed URLs through GitHub Pages or another static host
 
 See:
 

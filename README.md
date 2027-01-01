@@ -13,7 +13,7 @@ workflow, and both paths behave the same.
 | Backend | Host and toolchain | Output |
 | --- | --- | --- |
 | Windows MSI | Windows x64, MSYS2 `CLANG64` GNUstep, WiX 3.11 (fetched automatically) | `<name>-<version>-win64.msi` plus a portable `.zip` |
-| Linux AppImage | Linux x64, clang-based GNUstep, `appimagetool` (fetched automatically) | `<name>-<version>-x86_64.AppImage` plus an optional `.zsync` |
+| Linux AppImage | Linux x64 or arm64, clang-based GNUstep, `appimagetool` (fetched automatically) | `<name>-<version>-<arch>.AppImage` plus an optional `.zsync` |
 | macOS DMG | macOS 13+, a native `.app` built with Xcode clang, Apple's built-in tools only | `<name>-<version>-macos-<arch>.dmg` |
 
 See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for the full
@@ -49,7 +49,8 @@ support table.
   signing plus a notarization path for DMG.
 - **Updater**: a Foundation-only Objective-C updater library, an optional
   AppKit UI, and a separate update helper. Apps that publish MSI and AppImage
-  releases on GitHub can use them to update themselves.
+  releases on GitHub or their own HTTPS server can use them to update
+  themselves.
 - **Host dependencies**: manifest-declared MSYS2 and apt packages are checked
   or installed before packaging, both locally and in CI.
 
@@ -265,7 +266,7 @@ Toolchain bootstrap:
 
 ## Known Limitations
 - Only the toolchains listed above are supported: MSYS2 `CLANG64` on Windows
-  and clang-based GNUstep on Linux x64. The DMG backend expects a native macOS
+  and clang-based GNUstep on Linux x64 and arm64. The DMG backend expects a native macOS
   `.app`.
 - DMG notarization is implemented but has not yet been exercised against
   Apple's notary service.
