@@ -129,6 +129,40 @@ Describe "Updater defaults" {
     }
   }
 
+  It "remembers the version a policy refused, until that version fails for another reason" {
+    if ($null -eq $script:probePath) {
+      Set-ItResult -Skipped -Because "GPUpdaterCore can't be built here (it needs gnustep-config and make, off Windows)"
+      return
+    }
+
+    $root = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-updater-defaults-" + [guid]::NewGuid().ToString("N"))
+    $gnustepHome = Join-Path $root "home"
+    $stateDirectory = Join-Path $root "state"
+    New-Item -ItemType Directory -Force -Path $gnustepHome, $stateDirectory | Out-Null
+    try {
+      # Each step: the install that fails, its exit code, then the version asked about and whether it's refused.
+      foreach ($step in @(
+        @{ Version = "1.2.3"; ExitCode = 1603; Asked = "1.2.3"; Refused = $false },
+        @{ Version = "1.2.3"; ExitCode = 1625; Asked = "1.2.3"; Refused = $true },
+        @{ Version = "1.2.2"; ExitCode = 1602; Asked = "1.2.3"; Refused = $true },
+        @{ Version = "1.2.3"; ExitCode = 1625; Asked = "1.2.4"; Refused = $false },
+        @{ Version = "1.2.3"; ExitCode = 1602; Asked = "1.2.3"; Refused = $false },
+        @{ Version = "1.2.4"; ExitCode = 1260; Asked = "1.2.4"; Refused = $true }
+      )) {
+        [System.IO.File]::WriteAllText((Join-Path $stateDirectory "apply-request.json"), "{`"version`": `"$($step.Version)`", `"backend`": `"msi`"}")
+        [System.IO.File]::WriteAllText((Join-Path $stateDirectory "update-state.json"), "{`"status`": `"failed`", `"error`": {`"exitCode`": $($step.ExitCode)}}")
+        $failed = Invoke-GpSkipProbe -GnustepHome $gnustepHome -ArgumentList @("failed", $stateDirectory)
+        if ($failed.ExitCode -ne 0) { throw "skip-version-probe failed exited with $($failed.ExitCode)" }
+        $answer = (Invoke-GpSkipProbe -GnustepHome $gnustepHome -ArgumentList @("refusal", $step.Asked)).Output
+        if (($answer -like "*policy*") -ne $step.Refused) {
+          throw "After $($step.Version) failed with $($step.ExitCode), $($step.Asked) gave: '$answer'"
+        }
+      }
+    } finally {
+      Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    }
+  }
+
   It "keeps the last check time through writes and reads of the defaults, and counts a future or old one as due" {
     if ($null -eq $script:lastCheckProbePath) {
       Set-ItResult -Skipped -Because "GPUpdaterCore can't be built here (it needs gnustep-config and make, off Windows)"

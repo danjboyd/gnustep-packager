@@ -69,6 +69,19 @@ Describe "Updating an installed MSI" {
       }
       return $window
     }
+
+    function Wait-GpTestRestart {
+      param([string]$Marker)
+      $deadline = [datetime]::UtcNow.AddMinutes(3)
+      while (-not (Test-Path -LiteralPath $Marker) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      if (-not (Test-Path -LiteralPath $Marker)) {
+        foreach ($name in @("update-state.json", "msiexec.log")) {
+          $file = Join-Path $script:updates $name
+          if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Tail 60 | Out-Host }
+        }
+      }
+      Test-Path -LiteralPath $Marker | Should -BeTrue -Because "the app should be started again"
+    }
   }
 
   It "has the updater's test programs" -Skip:(-not $onDisposableRunner) {
@@ -76,7 +89,7 @@ Describe "Updating an installed MSI" {
     $env:GP_UPDATE_OWNER_PROBE_PATH | Should -Exist
   }
 
-  It "installs the update after the app quits, and starts the app again" -Skip:(-not $onDisposableRunner) {
+  It "installs the update after the app quits, and starts the app again, also when a policy refuses it" -Skip:(-not $onDisposableRunner) {
     $id = [guid]::NewGuid().ToString("N").Substring(0, 8)
     $script:root = Join-Path $env:RUNNER_TEMP "gpupdate-$id"
     $script:sample = Join-Path $script:root "sample"
@@ -88,6 +101,9 @@ Describe "Updating an installed MSI" {
     $versionFile = Join-Path $env:LOCALAPPDATA "GpUpdate$id\app\SampleGNUstepApp.app\Resources\update-version.txt"
     $codes = @()
     $windows = @()
+    # Made and removed below, so a machine that has the key already isn't used.
+    $policyKey = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer"
+    $policyKey | Should -Not -Exist
 
     try {
       # A copy of the sample app under names and an upgrade code of its own.
@@ -141,6 +157,22 @@ Describe "Updating an installed MSI" {
       Invoke-GpTestMsiExec -Action "/i" -Target $oldMsi -Log (Join-Path $script:root "install.log")
       Get-Content -LiteralPath $versionFile | Should -Be "1.0.0"
 
+      # A policy on the computer forbids Windows Installer: the update fails with 1625, the old
+      # version stays and starts again, and its launch reports the failure.
+      $windows = @(Start-GpTestWindow)
+      New-Item -Path $policyKey -Force | Out-Null
+      New-ItemProperty -LiteralPath $policyKey -Name "DisableMsi" -PropertyType DWord -Value 2 | Out-Null
+      $windows[0].StandardInput.WriteLine()
+      $windows[0].StandardOutput.ReadLine() | Should -Be "quit"
+      Wait-GpTestRestart -Marker $restarted
+      $state = Get-Content -Raw -LiteralPath (Join-Path $script:updates "update-state.json") | ConvertFrom-Json
+      $state.status | Should -Be "failed"
+      $state.error.exitCode | Should -Be 1625
+      Get-Content -LiteralPath $versionFile | Should -Be "1.0.0"
+      & $env:GP_UPDATE_OWNER_PROBE_PATH launch $script:updates | Should -Be "failed"
+      Remove-Item -LiteralPath $policyKey -Recurse
+      Remove-Item -LiteralPath $restarted
+
       # Two windows prepare the update. The first is refused, because the second did so after it.
       $windows = @((Start-GpTestWindow), (Start-GpTestWindow))
       $windows[0].StandardInput.WriteLine()
@@ -151,15 +183,7 @@ Describe "Updating an installed MSI" {
       # The second installs its own.
       $windows[1].StandardInput.WriteLine()
       $windows[1].StandardOutput.ReadLine() | Should -Be "quit"
-      $deadline = [datetime]::UtcNow.AddMinutes(3)
-      while (-not (Test-Path -LiteralPath $restarted) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
-      if (-not (Test-Path -LiteralPath $restarted)) {
-        foreach ($name in @("update-state.json", "msiexec.log")) {
-          $file = Join-Path $script:updates $name
-          if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Tail 60 | Out-Host }
-        }
-      }
-      Test-Path -LiteralPath $restarted | Should -BeTrue -Because "the app should be started again"
+      Wait-GpTestRestart -Marker $restarted
       (Get-Content -Raw -LiteralPath (Join-Path $script:updates "update-state.json") | ConvertFrom-Json).status | Should -Be "completed"
       Get-Content -LiteralPath $versionFile | Should -Be "1.1.0"
       Get-GpProductState $newCode | Should -Be 5
@@ -170,6 +194,7 @@ Describe "Updating an installed MSI" {
       Test-Path -LiteralPath (Join-Path $script:updates "update-plan.json") | Should -BeFalse
     } finally {
       foreach ($window in $windows) { if (-not $window.HasExited) { $window.Kill() } }
+      if (Test-Path -LiteralPath $policyKey) { Remove-Item -LiteralPath $policyKey -Recurse }
       # Only what this test installed, by product code.
       foreach ($code in $codes) {
         if ((Get-GpProductState $code) -eq 5) { Invoke-GpTestMsiExec -Action "/x" -Target $code -Log (Join-Path $script:root "uninstall.log") }

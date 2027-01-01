@@ -2,8 +2,9 @@
 
 // What became of the last update the app quit to install. The update is
 // applied after the app has quit (by gp-update-helper, apply-msi.cmd or
-// apply-appimage.sh), and when that fails the app is not started again, so
-// the app learns of it at its next launch, from the helper's state file.
+// apply-appimage.sh), which then starts the app again, whether or not it
+// worked, so the app learns of a failure at its next launch, from the
+// helper's state file.
 //
 // Before quitting to install, the app records the request beside the
 // state file (apply-request.json). At launch, an outcome exists only when
@@ -23,6 +24,9 @@
 @property (nonatomic, readonly, retain) NSURL *downloadURL;
 @property (nonatomic, readonly, copy) NSString *logPath;
 - (BOOL)failed;
+// A policy on this computer doesn't allow the install (msiexec's 1625 or
+// 1260), so trying it again won't help until an administrator changes that.
+- (BOOL)refusedByPolicy;
 
 // Records, in the helper's state directory, that the app is quitting to
 // install this update.

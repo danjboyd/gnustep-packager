@@ -137,10 +137,15 @@ The standard UI layer behaves as follows:
   cannot be replaced safely
 - the update is installed after the app quits, and when that fails (msiexec
   refuses, as it does under `DisableMsi`, or the AppImage can't be replaced)
-  the app is not started again; at the next launch, `-start` shows
+  the version still installed starts again, and `-start` shows
   `Update Not Installed` with the reason in plain words (msiexec's exit code
   explained), the installer's log, and a button to download the installer or
   AppImage by hand, then clears the helper's state
+- when a policy on the computer refused the installer (msiexec's 1625 or 1260),
+  that message has no download button, and automatic checks don't offer that
+  version again or ask the delegate about it; `-checkForUpdates:` still offers
+  it, with the reason, and a newer version is offered as usual. Without the
+  standard UI, use `-recordFailedInstall:` and `-policyRefusalForVersion:`
 
 Vendored copies that build `GPUpdaterCore` without its `Makefile` need to add
 `Source/GPUpdaterApplyOutcome.m` and `Source/GPUpdaterPrivateFile.m`, and those that build `GPUpdaterUI` without

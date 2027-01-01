@@ -540,7 +540,8 @@ static NSString *GPHelperShellQuote(NSString *value) {
 // anything there. The script waits for the app (giving up after two
 // minutes, when quitting was cancelled), then either swaps the downloaded
 // AppImage in (appimage-replace) or has appimageupdatetool overwrite the
-// current one (appimage-update), and starts the AppImage at its path again.
+// current one (appimage-update), and starts the AppImage at its path again,
+// whether or not it could be updated.
 static NSString *GPHelperWriteAppImageApplyScript(NSString *mode,
                                                   NSString *currentAppImagePath,
                                                   NSString *downloadedPath,
@@ -567,6 +568,14 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *mode,
     "state() {\n"
     "  printf '{\"formatVersion\": 1, \"status\": \"%s\", \"message\": \"%s\"}\\n' \"$1\" \"$2\" >\"$state.tmp\" && mv \"$state.tmp\" \"$state\"\n"
     "}\n"
+    "# Records why the update was not applied, then starts the AppImage that is\n"
+    "# still there, so it can say so.\n"
+    "failed() {\n"
+    "  state failed \"$1\"\n"
+    "  shift\n"
+    "  [ ! -x \"$current\" ] || nohup \"$current\" \"$@\" >/dev/null 2>&1 </dev/null &\n"
+    "  exit 1\n"
+    "}\n"
     "waited=0\n"
     "while [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null; do\n"
     "  if [ \"$waited\" -ge 240 ]; then\n"
@@ -579,8 +588,7 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *mode,
     "state applying 'Applying update...'\n"
     "if [ \"$mode\" = appimage-update ]; then\n"
     "  if ! \"$tool\" -O \"$current\"; then\n"
-    "    state failed 'appimageupdatetool could not update the AppImage.'\n"
-    "    exit 1\n"
+    "    failed 'appimageupdatetool could not update the AppImage.' \"$@\"\n"
     "  fi\n"
     "else\n"
     "  # Copied next to the current file first, so the swap is a rename\n"
@@ -590,19 +598,16 @@ static NSString *GPHelperWriteAppImageApplyScript(NSString *mode,
     "  rm -f \"$new\" \"$backup\"\n"
     "  if ! cp \"$downloaded\" \"$new\" || ! chmod +x \"$new\"; then\n"
     "    rm -f \"$new\"\n"
-    "    state failed 'The new AppImage could not be copied next to the current one.'\n"
-    "    exit 1\n"
+    "    failed 'The new AppImage could not be copied next to the current one.' \"$@\"\n"
     "  fi\n"
     "  if ! mv \"$current\" \"$backup\"; then\n"
     "    rm -f \"$new\"\n"
-    "    state failed 'The current AppImage could not be replaced.'\n"
-    "    exit 1\n"
+    "    failed 'The current AppImage could not be replaced.' \"$@\"\n"
     "  fi\n"
     "  if ! mv \"$new\" \"$current\"; then\n"
     "    mv \"$backup\" \"$current\"\n"
     "    rm -f \"$new\"\n"
-    "    state failed 'The current AppImage could not be replaced.'\n"
-    "    exit 1\n"
+    "    failed 'The current AppImage could not be replaced.' \"$@\"\n"
     "  fi\n"
     "  rm -f \"$backup\" \"$downloaded\"\n"
     "fi\n"
@@ -637,10 +642,10 @@ static NSString *GPHelperCmdValue(NSString *value) {
 // the runtime DLLs there, so Windows Installer's Restart Manager closes it
 // partway through the install; the script uses nothing in that folder. It
 // records the outcome in the state file, as the helper would, and starts
-// the app (relaunchPath, the package's launcher) after an install, unless
-// Windows is already restarting (1641). The paths are set with
-// set "NAME=value" and always used quoted, so spaces, '&', '^' and '('
-// in them are literal; '%' is doubled.
+// the app (relaunchPath, the package's launcher), after a failed install
+// too if it's still there, unless Windows is already restarting (1641). The
+// paths are set with set "NAME=value" and always used quoted, so spaces,
+// '&', '^' and '(' in them are literal; '%' is doubled.
 static NSString *GPHelperWriteMSIApplyScript(NSString *statePath,
                                              NSString *msiexecPath,
                                              NSString *packagePath,
@@ -682,10 +687,12 @@ static NSString *GPHelperWriteMSIApplyScript(NSString *statePath,
     "echo {\"formatVersion\": 1, \"status\": \"completed\", \"message\": \"MSI installation completed.\"}>\"%STATE%.tmp\"\r\n"
     ":relaunch\r\n"
     "move /y \"%STATE%.tmp\" \"%STATE%\" >nul\r\n"
-    "if defined APP start \"\" \"%APP%\"\r\n"
+    "if defined APP if exist \"%APP%\" start \"\" \"%APP%\"\r\n"
     "exit /b 0\r\n"
+    "rem Not installed. The app says so when it starts.\r\n"
     ":finish\r\n"
     "move /y \"%STATE%.tmp\" \"%STATE%\" >nul\r\n"
+    "if defined APP if exist \"%APP%\" start \"\" \"%APP%\"\r\n"
     "exit /b 1\r\n"];
 
   NSString *scriptPath = [[statePath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"apply-msi.cmd"];
@@ -975,7 +982,7 @@ static int GPHelperPrepare(NSDictionary *plan, NSString *statePath, BOOL dryRun)
   return 0;
 }
 
-static int GPHelperApply(NSDictionary *plan, NSString *statePath, NSInteger waitPID, BOOL dryRun) {
+static int GPHelperApplyPrepared(NSDictionary *plan, NSString *statePath, NSInteger waitPID, BOOL dryRun) {
   NSError *error = nil;
   NSDictionary *state = GPHelperLoadApplyState(statePath, &error);
   if (state == nil) {
@@ -1097,6 +1104,26 @@ static int GPHelperApply(NSDictionary *plan, NSString *statePath, NSInteger wait
 
   GPHelperUpdateState(statePath, GPHelperStatusFailed, @"The helper received an unknown apply mode.", nil, apply, downloadedPath, [NSDictionary dictionaryWithObject:@"Unknown apply mode." forKey:@"message"]);
   return 1;
+}
+
+// Applies the prepared update. When that fails here, the version that is
+// still installed starts again, once, and says why. (The scripts do the same
+// for a failure after this helper has handed over to them.)
+static int GPHelperApply(NSDictionary *plan, NSString *statePath, NSInteger waitPID, BOOL dryRun) {
+  int exitCode = GPHelperApplyPrepared(plan, statePath, waitPID, dryRun);
+  if (exitCode == 0 || dryRun || !GPHelperWaitForPID(waitPID, GPHelperQuitTimeout)) {
+    return exitCode;
+  }
+
+  NSDictionary *execution = GPHelperDictionaryValue([plan objectForKey:@"execution"]);
+  NSString *installedPath = GPHelperStringValue([GPHelperDictionaryValue([execution objectForKey:@"linux"]) objectForKey:@"currentAppImagePath"]);
+  if ([installedPath length] == 0) {
+    installedPath = GPHelperStringValue([execution objectForKey:@"relaunchExecutablePath"]);
+  }
+  if ([installedPath length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath:installedPath]) {
+    GPHelperLaunchProcess(installedPath, [NSArray array]);
+  }
+  return exitCode;
 }
 
 // The arguments, the program's name first. On Windows argv is in the ANSI code

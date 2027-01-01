@@ -117,8 +117,10 @@ say what it means:
 ```
 
 ## Install Request
-The update is installed after the app quits, and a failed install does not
-start the app again. So before quitting to install, the app writes
+The update is installed after the app quits. Then the app is started again, the
+new version or, after a failed install, the one still there. It is started
+once, after the state is written, and not at all when it's no longer there. So
+that it can tell what happened, before quitting to install the app writes
 `apply-request.json` beside the state file:
 
 ```json

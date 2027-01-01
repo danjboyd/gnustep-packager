@@ -94,6 +94,29 @@ class Relaunch(unittest.TestCase):
                 self.assertFalse(plan.exists())
             finally:
                 if sleeper.poll() is None: sleeper.terminate();sleeper.wait()
+    def failed_apply(self, d, current_text):
+        """The download can't be copied. Returns the script's exit code and final state."""
+        d=Path(d); current=d/'installed app'
+        if current_text is not None: current.write_text(current_text); current.chmod(0o755)
+        self.args=['two words',"a'b",'','λ']
+        p=self.probe_run('script',str(d),str(current),str(d/'gone'),*self.args);self.assertEqual(p.returncode,0,p.stderr)
+        code=subprocess.run(['sh',str(d/'apply-appimage.sh'),''],timeout=10).returncode
+        return code,json.loads((d/'update-state.json').read_text())['status']
+    def test_old_version_starts_again_once_after_a_failure(self):
+        with tempfile.TemporaryDirectory(prefix='gp-failed-') as d:
+            output=Path(d)/'starts'
+            app=('#!/usr/bin/python3\nimport json,sys\nstate=json.load(open('+repr(d+'/update-state.json')+'))["status"]\n'
+                'open('+repr(str(output))+',"a").write(json.dumps([state,sys.argv[1:]])+"\\n")\n')
+            self.assertEqual(self.failed_apply(d,app),(1,'failed'))
+            for _ in range(100):
+                if output.exists(): break
+                time.sleep(.05)
+            time.sleep(.5)
+            self.assertEqual([json.loads(l) for l in output.read_text().splitlines()],[['failed',self.args]])
+    def test_failure_with_no_old_version_starts_nothing(self):
+        with tempfile.TemporaryDirectory(prefix='gp-failed-') as d:
+            self.assertEqual(self.failed_apply(d,None),(1,'failed'))
+            self.assertNotIn('not found',(Path(d)/'apply-appimage.log').read_text())
     # The signed test release in tests/shared/UpdaterHelperRuntime.Tests.ps1.
     PAYLOAD=b'not really an AppImage'
     def make_plan(self, d):
