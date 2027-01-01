@@ -38,6 +38,66 @@ Describe "Updating an installed MSI" {
       Move-Item -LiteralPath (Get-GpMsiConfig -Context $context).ArtifactPlan.ArtifactPath -Destination $Destination
     }
 
+    # A copy of the MSI whose installation fails at its very end, when the old version has been
+    # removed and the new files are in place: a deferred step that returns 1, just before
+    # InstallFinalize. Windows Installer then undoes what it did.
+    function New-GpFailingMsi {
+      param([string]$Source, [string]$Destination)
+      Copy-Item -LiteralPath $Source -Destination $Destination
+      $call = {
+        param($Object, [string]$Name, [System.Reflection.BindingFlags]$Kind, [object[]]$Arguments)
+        return , $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments)
+      }
+      $installer = New-Object -ComObject WindowsInstaller.Installer
+      # 1: changes are kept by Commit.
+      $database = & $call $installer "OpenDatabase" InvokeMethod @($Destination, 1)
+      try {
+        $view = & $call $database "OpenView" InvokeMethod @("SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'InstallFinalize'")
+        & $call $view "Execute" InvokeMethod @() | Out-Null
+        $record = & $call $view "Fetch" InvokeMethod @()
+        $sequence = [int](& $call $record "IntegerData" GetProperty @(1)) - 1
+        & $call $view "Close" InvokeMethod @() | Out-Null
+        foreach ($query in @(
+            # 1058: a program in a folder (34), run as a deferred step (1024).
+            "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('GpTestFail', 1058, 'TARGETDIR', '[%ComSpec] /c exit 1')",
+            "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('GpTestFail', 'NOT REMOVE', $sequence)"
+          )) {
+          $view = & $call $database "OpenView" InvokeMethod @($query)
+          & $call $view "Execute" InvokeMethod @() | Out-Null
+          & $call $view "Close" InvokeMethod @() | Out-Null
+        }
+        # A package code of its own, as every MSI file needs.
+        $summary = & $call $database "SummaryInformation" GetProperty @(1)
+        & $call $summary "Property" SetProperty @(9, [guid]::NewGuid().ToString("B").ToUpperInvariant()) | Out-Null
+        & $call $summary "Persist" InvokeMethod @() | Out-Null
+        & $call $database "Commit" InvokeMethod @() | Out-Null
+      } finally {
+        # Until every object is gone, the file stays open.
+        $view = $record = $summary = $database = $installer = $null
+        [System.GC]::Collect()
+        [System.GC]::WaitForPendingFinalizers()
+      }
+    }
+
+    # What the app gives the updater for a release with this MSI.
+    function Set-GpTestPlan {
+      param([string]$Msi, [string]$AssetName)
+      $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $Msi).Hash.ToLowerInvariant()
+      $message = Join-Path $script:root "message.bin"
+      [System.IO.File]::WriteAllText($message, (@("gnustep-packager-update-v1", $script:packageId, "1.1.0", "stable", "windows-x64", $sha256) -join "`n"))
+      [ordered]@{
+        formatVersion = 1
+        package = [ordered]@{ id = $script:packageId; backend = "msi"; currentVersion = "1.0.0"; channel = "stable"; publicEDKey = "Ll6BcPIwCiJWeu8fUhAG52rU62luKpZdTNsdJBfgxIs=" }
+        release = [ordered]@{ version = "1.1.0" }
+        asset = [ordered]@{
+          backend = "msi"; platform = "windows-x64"; kind = "msi"; name = $AssetName
+          url = ([System.Uri]::new($Msi)).AbsoluteUri; sha256 = $sha256
+          edSignature = Get-GpTestSignature $Msi; versionSignature = Get-GpTestSignature $message
+        }
+        execution = [ordered]@{ stateFile = (Join-Path $script:updates "update-state.json"); workingRoot = $script:updates; relaunchExecutablePath = $script:launcher }
+      } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:template
+    }
+
     # Signs with the published test key (docs/update-feed-contract.md, "Test vector"), which
     # manifest validation refuses for apps.
     function Get-GpTestSignature {
@@ -89,7 +149,7 @@ Describe "Updating an installed MSI" {
     $env:GP_UPDATE_OWNER_PROBE_PATH | Should -Exist
   }
 
-  It "installs the update after the app quits, and starts the app again, also when a policy refuses it" -Skip:(-not $onDisposableRunner) {
+  It "installs the update after the app quits, and starts the app again, also when a policy refuses it or it fails" -Skip:(-not $onDisposableRunner) {
     $id = [guid]::NewGuid().ToString("N").Substring(0, 8)
     $script:root = Join-Path $env:RUNNER_TEMP "gpupdate-$id"
     $script:sample = Join-Path $script:root "sample"
@@ -135,24 +195,11 @@ Describe "Updating an installed MSI" {
 
       # Stands in for the app's launcher, and records that it was started.
       $restarted = Join-Path $script:root "restarted.txt"
-      $launcher = Join-Path $script:root "launcher.cmd"
-      Set-Content -LiteralPath $launcher -Value @("@echo started> `"$restarted`"", "@exit")
+      $script:launcher = Join-Path $script:root "launcher.cmd"
+      Set-Content -LiteralPath $script:launcher -Value @("@echo started> `"$restarted`"", "@exit")
 
-      $packageId = "com.example.GpUpdate$id"
-      $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $newMsi).Hash.ToLowerInvariant()
-      $message = Join-Path $script:root "message.bin"
-      [System.IO.File]::WriteAllText($message, (@("gnustep-packager-update-v1", $packageId, "1.1.0", "stable", "windows-x64", $sha256) -join "`n"))
-      [ordered]@{
-        formatVersion = 1
-        package = [ordered]@{ id = $packageId; backend = "msi"; currentVersion = "1.0.0"; channel = "stable"; publicEDKey = "Ll6BcPIwCiJWeu8fUhAG52rU62luKpZdTNsdJBfgxIs=" }
-        release = [ordered]@{ version = "1.1.0" }
-        asset = [ordered]@{
-          backend = "msi"; platform = "windows-x64"; kind = "msi"; name = "GpUpdate-1.1.0.msi"
-          url = ([System.Uri]::new($newMsi)).AbsoluteUri; sha256 = $sha256
-          edSignature = Get-GpTestSignature $newMsi; versionSignature = Get-GpTestSignature $message
-        }
-        execution = [ordered]@{ stateFile = (Join-Path $script:updates "update-state.json"); workingRoot = $script:updates; relaunchExecutablePath = $launcher }
-      } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:template
+      $script:packageId = "com.example.GpUpdate$id"
+      Set-GpTestPlan -Msi $newMsi -AssetName "GpUpdate-1.1.0.msi"
 
       Invoke-GpTestMsiExec -Action "/i" -Target $oldMsi -Log (Join-Path $script:root "install.log")
       Get-Content -LiteralPath $versionFile | Should -Be "1.0.0"
@@ -172,6 +219,29 @@ Describe "Updating an installed MSI" {
       & $env:GP_UPDATE_OWNER_PROBE_PATH launch $script:updates | Should -Be "failed"
       Remove-Item -LiteralPath $policyKey -Recurse
       Remove-Item -LiteralPath $restarted
+
+      # An install that fails after the old version was removed puts it back.
+      $failingMsi = Join-Path $script:root "failing.msi"
+      New-GpFailingMsi -Source $newMsi -Destination $failingMsi
+      Set-GpTestPlan -Msi $failingMsi -AssetName "GpUpdate-1.1.0-failing.msi"
+      $windows = @(Start-GpTestWindow)
+      $windows[0].StandardInput.WriteLine()
+      $windows[0].StandardOutput.ReadLine() | Should -Be "quit"
+      Wait-GpTestRestart -Marker $restarted
+      $state = Get-Content -Raw -LiteralPath (Join-Path $script:updates "update-state.json") | ConvertFrom-Json
+      $state.status | Should -Be "failed"
+      $state.error.exitCode | Should -Be 1603
+      # It got as far as removing the old version and the step that fails.
+      $log = Get-Content -Raw -LiteralPath (Join-Path $script:updates "msiexec.log")
+      $log | Should -Match "Action start [^\r\n]*: RemoveExistingProducts"
+      $log | Should -Match "GpTestFail"
+      $versionFile | Should -Exist -Because "the old version should be back"
+      Get-Content -LiteralPath $versionFile | Should -Be "1.0.0"
+      Get-GpProductState $oldCode | Should -Be 5
+      Get-GpProductState $newCode | Should -Be -1
+      & $env:GP_UPDATE_OWNER_PROBE_PATH launch $script:updates | Should -Be "failed"
+      Remove-Item -LiteralPath $restarted
+      Set-GpTestPlan -Msi $newMsi -AssetName "GpUpdate-1.1.0.msi"
 
       # Two windows prepare the update. The first is refused, because the second did so after it.
       $windows = @((Start-GpTestWindow), (Start-GpTestWindow))
