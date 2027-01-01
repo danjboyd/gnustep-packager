@@ -10,13 +10,19 @@ in it, and which libraries it has no source for.
 
 Sources come from MSYS2 (Windows), Launchpad (Ubuntu), snapshot.debian.org
 (Debian) and GitHub (the launcher). They don't have what gnustep-cli-new builds
-or patches itself: those GNUstep libraries are listed as missing.
+or patches itself. For those GNUstep libraries, give the toolchain's own source
+archive with -ToolchainSources; without it they are listed as missing.
 
 .PARAMETER Provenance
 The <artifact>.provenance.json files. One archive can cover several packages.
 
 .PARAMETER OutputPath
 The archive to write, such as dist/MyApp-1.2.3-sources.tar.
+
+.PARAMETER ToolchainSources
+The SOURCES.json of the GNUstep toolchains the packages were built with. Each
+needs its archive in the same folder. A library is matched by its SHA-256 or
+build ID, never by version. docs/compliance-notices.md has the format.
 
 .PARAMETER AllowMissing
 Writes the archive although some sources are missing. Without it that's an
@@ -28,6 +34,7 @@ param(
   [string[]]$Provenance,
   [Parameter(Mandatory = $true)]
   [string]$OutputPath,
+  [string[]]$ToolchainSources = @(),
   [switch]$AllowMissing,
   [string]$Msys2SourceUrl = "https://repo.msys2.org/mingw/sources",
   [string]$LaunchpadUrl = "https://api.launchpad.net/1.0",
@@ -95,6 +102,83 @@ function Get-GpSourceFiles {
   })
 }
 
+# A toolchain's SOURCES.json, with its files by hash and by build ID.
+function Read-GpToolchainSources {
+  param([string]$Path)
+
+  $document = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable
+  if ($document["formatVersion"] -ne 1) { throw "$Path has formatVersion '$($document["formatVersion"])'; this script reads 1." }
+  foreach ($key in @("release", "target", "archive")) {
+    if ([string]$document[$key] -notmatch '^[A-Za-z0-9][A-Za-z0-9.+_-]*$') { throw "$Path has no usable '$key'." }
+  }
+  $archive = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Path).ProviderPath) $document["archive"]
+  if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw "$Path needs its archive beside it: $archive" }
+  $files = @{}
+  foreach ($artifact in @($document["artifacts"])) {
+    foreach ($file in @($artifact["files"])) {
+      if ($file["sha256"]) { $files["sha256 " + ([string]$file["sha256"]).ToLowerInvariant()] = $file }
+      if ($file["buildId"]) { $files["buildId " + ([string]$file["buildId"]).ToLowerInvariant()] = $file }
+    }
+  }
+  return [pscustomobject]@{
+    Name = "$($document["release"])-$($document["target"])"
+    Document = $document
+    Path = $Path
+    Archive = $archive
+    Files = $files
+    # Input -> the packages' libraries built from it.
+    Used = [ordered]@{}
+  }
+}
+
+# Notes the inputs of a library that one of the toolchains built. $false when
+# none did.
+function Add-GpToolchainLibrary {
+  param([object[]]$Toolchains, [System.Collections.IDictionary]$Library, [string]$File)
+
+  foreach ($key in @("sha256", "buildId")) {
+    if (-not $Library[$key]) { continue }
+    foreach ($toolchain in $Toolchains) {
+      $match = $toolchain.Files["$key " + ([string]$Library[$key]).ToLowerInvariant()]
+      if ($null -eq $match) { continue }
+      $inputs = @($match["inputs"] | Where-Object { $_ })
+      if ($inputs.Count -eq 0) { continue }
+      foreach ($name in $inputs) {
+        if (-not $toolchain.Used.Contains($name)) { $toolchain.Used[$name] = [System.Collections.Generic.SortedSet[string]]::new() }
+        $toolchain.Used[$name].Add($File) | Out-Null
+      }
+      return $true
+    }
+  }
+  return $false
+}
+
+# Copies files out of a toolchain's source archive: path in it -> SHA-256.
+function Copy-GpToolchainSourceFiles {
+  param([string]$Archive, [hashtable]$Files, [string]$Destination)
+
+  foreach ($path in $Files.Keys) {
+    if ($path -notmatch '^[A-Za-z0-9][A-Za-z0-9.+~_-]*(/[A-Za-z0-9][A-Za-z0-9.+~_-]*)*$') { throw "unexpected path '$path'" }
+  }
+  $left = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Files.Keys))
+  $stream = [System.IO.File]::OpenRead($Archive)
+  try {
+    $reader = [System.Formats.Tar.TarReader]::new($stream)
+    while ($left.Count -gt 0 -and $null -ne ($entry = $reader.GetNextEntry())) {
+      # The archive has one folder at its top.
+      $path = $entry.Name -replace '^(\./)?[^/]+/', ''
+      if ($null -eq $entry.DataStream -or -not $left.Remove($path)) { continue }
+      $target = Join-Path $Destination $path
+      Ensure-GpDirectory -Path (Split-Path -Parent $target) | Out-Null
+      $entry.ExtractToFile($target, $false)
+      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -ne $Files[$path]) { throw "$path doesn't match its hash" }
+    }
+  } finally {
+    $stream.Dispose()
+  }
+  if ($left.Count -gt 0) { throw "$([System.IO.Path]::GetFileName($Archive)) has no $([string]::Join(', ', @($left | Sort-Object)))" }
+}
+
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gp-sources-" + [guid]::NewGuid().ToString("N"))
 $treeName = [System.IO.Path]::GetFileNameWithoutExtension($output)
@@ -105,6 +189,7 @@ try {
   $wanted = [ordered]@{}
   $missing = [System.Collections.Generic.List[string]]::new()
   $artifacts = [System.Collections.Generic.List[string]]::new()
+  $toolchains = @($ToolchainSources | ForEach-Object { Read-GpToolchainSources -Path $_ })
   foreach ($path in $Provenance) {
     $document = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
     if (-not $document.Contains("runtimeLibraries")) {
@@ -124,7 +209,12 @@ try {
     foreach ($library in @($document["runtimeLibraries"])) {
       $file = [System.IO.Path]::GetFileName([string]$library["path"])
       $package = [string]$library["sourcePackage"]
-      if (-not $package) {
+      if ($toolchains.Count -gt 0 -and (Add-GpToolchainLibrary -Toolchains $toolchains -Library $library -File $file)) {
+        continue
+      }
+      if (-not $package -and $library["origin"] -eq "toolchain") {
+        $missing.Add("$file in $artifact`: the GNUstep toolchain built it. Its source archive, given with -ToolchainSources, has the source") | Out-Null
+      } elseif (-not $package) {
         $missing.Add("$file in $artifact`: the build found no package it is from") | Out-Null
       } elseif ($library["origin"] -eq "toolchain" -and $package -match $toolchainBuilds -and $library["msys2Build"] -ne $true) {
         $missing.Add("$file in $artifact`: from the GNUstep toolchain, which may have built it with its own patches") | Out-Null
@@ -167,8 +257,35 @@ try {
     }
   }
 
+  foreach ($toolchain in $toolchains) {
+    if ($toolchain.Used.Count -eq 0) { continue }
+    Write-Host "Source of GNUstep toolchain $($toolchain.Name) ($([string]::Join(', ', $toolchain.Used.Keys)))"
+    $folder = Ensure-GpDirectory -Path (Join-Path (Join-Path $tree "toolchain") $toolchain.Name)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    try {
+      # Each input with its patches, and the recipes that build them.
+      $files = @{}
+      foreach ($recipe in @($toolchain.Document["recipes"] | Where-Object { $_ })) { $files[[string]$recipe["path"]] = [string]$recipe["sha256"] }
+      foreach ($name in $toolchain.Used.Keys) {
+        $source = if ($toolchain.Document["inputs"] -is [System.Collections.IDictionary]) { $toolchain.Document["inputs"][$name] } else { $null }
+        if ($null -eq $source) { throw "SOURCES.json has no input '$name'" }
+        $files[[string]$source["path"]] = [string]$source["sha256"]
+        $patches = @($source["patches"] | Where-Object { $_ })
+        foreach ($patch in $patches) { $files[[string]$patch["path"]] = [string]$patch["sha256"] }
+        $lines.Add("- $name $(if ($source["commit"]) { $source["commit"] } else { $source["version"] }) (toolchain $($toolchain.Name), $($patches.Count) patch(es)): $([string]::Join(', ', $toolchain.Used[$name]))") | Out-Null
+      }
+      Copy-GpToolchainSourceFiles -Archive $toolchain.Archive -Files $files -Destination $folder
+      Copy-Item -LiteralPath $toolchain.Path -Destination (Join-Path $folder "SOURCES.json")
+      $included.AddRange($lines)
+    } catch {
+      Remove-Item -Recurse -Force -LiteralPath $folder
+      $all = @($toolchain.Used.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+      $missing.Add("$([string]::Join(', ', $all))`: the source archive of toolchain $($toolchain.Name) can't be used ($($_.Exception.Message))") | Out-Null
+    }
+  }
+
   $report = @("# Source code of the libraries in $([string]::Join(', ', $artifacts))", "")
-  if ($included.Count -gt 0) { $report += @("Exactly the versions in those packages, as their distributions publish them.", "") + $included.ToArray() }
+  if ($included.Count -gt 0) { $report += @("Exactly the versions in those packages, as their distributions or the GNUstep toolchain publish them.", "") + $included.ToArray() }
   if ($missing.Count -gt 0) { $report += @("", "## Not in this archive", "") + @($missing | ForEach-Object { "- $_" }) }
   [System.IO.File]::WriteAllText((Join-Path $tree "SOURCES.md"), ([string]::Join("`n", $report) + "`n"))
 

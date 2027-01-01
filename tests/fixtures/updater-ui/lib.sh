@@ -7,7 +7,7 @@ U=${GPUI_ROOT:?GPUI_ROOT is not set}
 OUT=$U/out; mkdir -p $OUT
 export GPUI_HELPER=$U/updater/objc/gp-update-helper/gp-update-helper
 APP=$U/fixture/UpdaterFixture
-alerts() { grep -c '^ALERT' "$GPUI_MARKER" 2>/dev/null || echo 0; }
+alerts() { grep -c '^ALERT' "$GPUI_MARKER" 2>/dev/null || [ -f "$GPUI_MARKER" ] || echo 0; }
 # wait_alert N: wait until the marker has N alerts, then print the window id of the newest alert panel.
 wait_alert() {
   local n=$1 i

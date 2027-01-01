@@ -46,6 +46,43 @@ Describe "Collecting the source of bundled libraries" {
       return @{ path = "usr/lib/$File"; origin = $Origin; msys2Build = $Msys2Build; sourcePackage = $(if ($Package) { $Package } else { $null }); sourceVersion = $Version }
     }
 
+    # A toolchain's source archive and SOURCES.json, in a folder of their own.
+    function New-GpTestToolchainSources {
+      param([scriptblock]$Change = {})
+      $folder = Ensure-GpDirectory -Path (Join-Path $script:root "toolchain")
+      $top = Join-Path $folder "gnustep-sources-v1-linux"
+      $hashes = @{}
+      foreach ($path in @("upstream/libs-base.tar.gz", "upstream/libs-gui.tar.gz", "patches/libs-base/0001-a.patch", "recipes/build.sh")) {
+        $file = Join-Path $top $path
+        Ensure-GpDirectory -Path (Split-Path -Parent $file) | Out-Null
+        [System.IO.File]::WriteAllText($file, "content of $path")
+        $hashes[$path] = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+      }
+      [System.Formats.Tar.TarFile]::CreateFromDirectory($top, "$top.tar", $true)
+      Remove-Item -Recurse -Force -LiteralPath $top
+      $document = @{
+        formatVersion = 1; release = "v1"; target = "linux"; archive = "gnustep-sources-v1-linux.tar"
+        recipes = @(@{ path = "recipes/build.sh"; sha256 = $hashes["recipes/build.sh"] })
+        inputs = @{
+          "libs-base" = @{ path = "upstream/libs-base.tar.gz"; sha256 = $hashes["upstream/libs-base.tar.gz"]; url = "https://example.org/libs-base"; commit = "abc"; license = "LGPL-2.1-or-later"; patches = @(@{ path = "patches/libs-base/0001-a.patch"; sha256 = $hashes["patches/libs-base/0001-a.patch"] }) }
+          "libs-gui" = @{ path = "upstream/libs-gui.tar.gz"; sha256 = $hashes["upstream/libs-gui.tar.gz"]; commit = "def" }
+        }
+        artifacts = @(@{ name = "toolchain.tar.gz"; sha256 = "00"; files = @(
+              @{ path = "lib/libgnustep-base.so.1.31.1"; sha256 = "aa"; buildId = "b1"; inputs = @("libs-base") }
+              @{ path = "lib/libgnustep-gui.so.0.32.0"; sha256 = "bb"; buildId = "b2"; inputs = @("libs-gui") }
+            ) })
+      }
+      & $Change $document
+      $path = Join-Path $folder "SOURCES.json"
+      $document | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path
+      return $path
+    }
+
+    function New-GpTestToolchainLibrary {
+      param([string]$File, [string]$Sha256, [string]$BuildId)
+      return @{ path = "usr/lib/$File"; origin = "toolchain"; package = "libs-base"; sourcePackage = $null; sourceVersion = $null; msys2Build = $null; sha256 = $Sha256; buildId = $BuildId }
+    }
+
     function Expand-GpTestArchive {
       $target = Ensure-GpDirectory -Path (Join-Path $script:root "unpacked")
       [System.Formats.Tar.TarFile]::ExtractToDirectory($script:archive, $target, $true)
@@ -53,8 +90,8 @@ Describe "Collecting the source of bundled libraries" {
     }
 
     function Invoke-GpTestCollect {
-      param([string[]]$Provenance, [switch]$AllowMissing)
-      & $script:collect -Provenance $Provenance -OutputPath $script:archive -AllowMissing:$AllowMissing -Msys2SourceUrl "$($script:site)/msys2" -LaunchpadUrl "$($script:site)/lp" -DebianSnapshotUrl "$($script:site)/debian" -LauncherUrl "$($script:site)/launcher" 3>$null 6>$null
+      param([string[]]$Provenance, [switch]$AllowMissing, [string[]]$ToolchainSources = @())
+      & $script:collect -ToolchainSources $ToolchainSources -Provenance $Provenance -OutputPath $script:archive -AllowMissing:$AllowMissing -Msys2SourceUrl "$($script:site)/msys2" -LaunchpadUrl "$($script:site)/lp" -DebianSnapshotUrl "$($script:site)/debian" -LauncherUrl "$($script:site)/launcher" 3>$null 6>$null
     }
   }
 
@@ -167,5 +204,43 @@ Describe "Collecting the source of bundled libraries" {
     $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "debian 13" -Libraries @((New-GpTestLibrary "liba.so" "a" "1"), (New-GpTestLibrary "libb.so" "b" "1"))
 
     { Invoke-GpTestCollect -Provenance $provenance } | Should -Throw "*liba.so*unexpected file name*libb.so*doesn't match its hash*"
+  }
+
+  It "takes what a toolchain built from its source archive, by hash or build ID" {
+    $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "ubuntu 24.04" -Libraries @(
+      (New-GpTestToolchainLibrary "libgnustep-base.so.1.31" "AA" "")
+      # Stripped: another hash, the same build ID.
+      (New-GpTestToolchainLibrary "libgnustep-base.so.1.31.1" "changed" "b1")
+    )
+
+    Invoke-GpTestCollect -Provenance $provenance -ToolchainSources (New-GpTestToolchainSources)
+
+    $folder = Join-Path (Expand-GpTestArchive) "toolchain/v1-linux"
+    Get-Content -Raw (Join-Path $folder "upstream/libs-base.tar.gz") | Should -Be "content of upstream/libs-base.tar.gz"
+    @(Get-ChildItem -LiteralPath $folder -Recurse -File).Name | Sort-Object | Should -Be @("0001-a.patch", "build.sh", "libs-base.tar.gz", "SOURCES.json")
+    $report = Get-Content -Raw (Join-Path $folder "../../SOURCES.md")
+    $report | Should -Match "libs-base abc \(toolchain v1-linux, 1 patch\(es\)\): libgnustep-base\.so\.1\.31, libgnustep-base\.so\.1\.31\.1"
+    $report | Should -Not -Match "Not in this archive"
+  }
+
+  It "names a toolchain library that no given toolchain built" {
+    $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "ubuntu 24.04" -Libraries @((New-GpTestToolchainLibrary "libgnustep-base.so.1.31" "cc" "b9"))
+    { Invoke-GpTestCollect -Provenance $provenance } | Should -Throw "*libgnustep-base.so.1.31*-ToolchainSources*"
+    { Invoke-GpTestCollect -Provenance $provenance -ToolchainSources (New-GpTestToolchainSources) } | Should -Throw "*libgnustep-base.so.1.31*-ToolchainSources*"
+  }
+
+  It "refuses a toolchain source archive that isn't as its SOURCES.json says: <Problem>" -TestCases @(
+    @{ Problem = "another hash"; Change = { param($d) $d.inputs["libs-base"].sha256 = "00" }; Message = "*doesn't match its hash*" }
+    @{ Problem = "a file that isn't there"; Change = { param($d) $d.inputs["libs-base"].path = "upstream/other.tar.gz" }; Message = "*has no upstream/other.tar.gz*" }
+    @{ Problem = "a path that leads out"; Change = { param($d) $d.inputs["libs-base"].path = "../evil" }; Message = "*unexpected path '../evil'*" }
+    @{ Problem = "an unknown input"; Change = { param($d) $d.inputs.Remove("libs-base") }; Message = "*has no input 'libs-base'*" }
+    @{ Problem = "another format"; Change = { param($d) $d.formatVersion = 2 }; Message = "*formatVersion '2'*" }
+    @{ Problem = "no archive"; Change = { param($d) $d.archive = "gone.tar" }; Message = "*needs its archive beside it*" }
+  ) {
+    param($Problem, $Change, $Message)
+    $provenance = New-GpTestProvenance -Name "App.AppImage" -Backend "appimage" -Distribution "ubuntu 24.04" -Libraries @((New-GpTestToolchainLibrary "libgnustep-base.so.1.31" "aa" "b1"))
+    $sources = New-GpTestToolchainSources -Change $Change
+    { Invoke-GpTestCollect -Provenance $provenance -ToolchainSources $sources } | Should -Throw $Message
+    Test-Path -LiteralPath $script:archive | Should -BeFalse
   }
 }

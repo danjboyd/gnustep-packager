@@ -1,0 +1,8 @@
+{
+  "libobjc2": "b67709ad7851973fde127022d8ac6a710c82b1d5",
+  "libdispatch": "4ce40128f607a6eb7b58077a06b7464c1518a30d",
+  "libs-base": "d898f703e618b86f9b7ecb0f05a257cb6ed3ffac",
+  "libs-corebase": "e5983493d5ddf9c5b7e562f166855d9517a3f179",
+  "libs-gui": "7892137bdedd007eba8425f766e41481ddb4fda6",
+  "libs-back": "bf3b3ced525f08415a20d109f05be1f91492414c"
+}

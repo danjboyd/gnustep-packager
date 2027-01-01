@@ -292,7 +292,8 @@ static BOOL GPHelperCreateStagingDirectory(NSString *payloadPath, NSError **erro
   // first written with ".part" after its name.
   if ([payloadPath length] + [@".part" length] >= 260 || [directory length] >= 248) {
     if (error != NULL) {
-      *error = GPHelperSimpleError(9, [NSString stringWithFormat:@"The folder for the download has too long a path for Windows: %@", directory]);
+      *error = GPHelperSimpleError(9, [NSString stringWithFormat:@"The folder for the download has too long a path for Windows: %@",
+        [directory stringByReplacingOccurrencesOfString:@"/" withString:@"\\"]]);
     }
     return NO;
   }

@@ -2,7 +2,7 @@
 # Builds the updater libraries, gp-update-helper and the fixture app against the
 # host's GNUstep, makes the test feeds, and runs the dialog cases on a private
 # display with a scratch home (scripts/run-gui-isolated.sh). Prints each case's
-# marker file. Needs gnustep-config, clang, python3 with cryptography, xdotool,
+# marker file. Needs gnustep-config, clang, python3, openssl 3, xdotool,
 # xwininfo and ImageMagick's import.
 #
 # Usage: tests/fixtures/updater-ui/run-local.sh WORKDIR

@@ -874,6 +874,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "requireLicenseTexts": {
+          "type": "boolean",
+          "default": false,
+          "description": "MSI and AppImage: fail the build when a packaged library has no licence text, instead of warning."
+        },
         "runtimeNotices": {
           "type": "array",
           "items": {

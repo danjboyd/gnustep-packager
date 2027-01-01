@@ -5,6 +5,9 @@ rm -f $OUT/xdg-open.log
 # 1a. Manual check, up to date: the up-to-date alert, closed with Return.
 launch c1a-uptodate-manual uptodate manual GPUI_RESET=1
 w=$(wait_alert 1) && { shot c1a; press "$w" Return; }; sleep 1; stop
+# 1c. The same, closed with the keypad's Enter.
+launch c1c-uptodate-keypad uptodate manual GPUI_RESET=1
+w=$(wait_alert 1) && press "$w" KP_Enter; sleep 1; stop
 # 1b. Automatic check, up to date: no alert.
 launch c1b-uptodate-auto uptodate auto
 sleep 6; xwininfo -root -tree | grep -c '"Alert": ("UpdaterFixture"' > $OUT/c1b.alertcount; stop

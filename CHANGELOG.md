@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+- AppImages get the licence texts of the libraries the gnustep-cli-new toolchain
+  builds itself: GNUstep Base, CoreBase, GUI and Back, libobjc2 and libdispatch.
+  Until now the build only warned that they were missing. Notices of your own
+  for them still work, and can go.
+- `compliance.requireLicenseTexts: true` fails an MSI or AppImage build when a
+  packaged library has no licence text. Without it the build warns, as before.
+- `collect-sources.ps1 -ToolchainSources` takes the source of the libraries a
+  GNUstep toolchain built from the toolchain's own source archive. No toolchain
+  release has one yet.
+
+### Changed
+- Updater: an error after Install Update, such as a failed download, is titled
+  "Update Not Installed" instead of "Update Check Failed".
+- The provenance file and the licence check include GNUstep's back end on Linux
+  (`libgnustep-back-032`), which has no `.so` ending.
+
+### Fixed
+- Updater: the Windows error about a download path that is too long shows the
+  path with backslashes only.
+
 ## v0.1.34
 
 ### Upgrading

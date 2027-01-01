@@ -426,6 +426,9 @@ Important fields:
 - `runtimeNotices[].homepage`
 - `runtimeNotices[].stageRelativePath`
 - `runtimeNotices[].libraries`
+- `requireLicenseTexts`: fail an MSI or AppImage build when a packaged library
+  has no licence text, instead of warning. Default: `false`. See
+  [compliance-notices.md](compliance-notices.md#runtime-library-licences).
 
 ## `backends`
 Backend-specific toggles and settings.
