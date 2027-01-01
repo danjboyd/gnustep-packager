@@ -77,6 +77,9 @@ Describe "MSI validation guard" {
         ArtifactPlan = [pscustomobject]@{ ArtifactPath = $script:msi }
       }
     }
+    # What the install registers is checked by tests of its own, below.
+    $script:registration = [pscustomobject]@{ Found = @([pscustomobject]@{ Kind = "shortcut"; Target = (Join-Path $script:root "My App.lnk"); Value = $null }); Missing = [string[]]@() }
+    Mock Get-GpMsiInstalledRegistration { $script:registration }
     Mock Get-GpValidationPlan { [pscustomobject]@{ Enabled = $false; TimeoutSeconds = 1; StayAliveSeconds = 0 } }
     Mock Get-GpLaunchContract { [pscustomobject]@{ EntryRelativePath = "app/MyApp.exe" } }
     Mock Get-GpBackendSupport { [pscustomobject]@{ Supported = $true; HostPlatform = "windows"; RequiredPlatform = "windows" } }
@@ -279,11 +282,104 @@ Describe "MSI validation guard" {
     $script:msiexec.Count | Should -Be 2
   }
 
+  It "fails, and cleans up, when the install didn't register the app" {
+    $script:registration = [pscustomobject]@{ Found = @(); Missing = [string[]]@("the Start menu shortcut (X)") }
+    Get-GpGuardFailure | Should -BeLike "The install didn't register the Start menu shortcut (X).*"
+    $script:state | Should -Be -1
+  }
+
+  It "fails when the app is still registered after the uninstall" {
+    Set-Content -LiteralPath (Join-Path $script:root "My App.lnk") -Value "left"
+    Get-GpGuardFailure | Should -BeLike "Still registered after MSI uninstall: *My App.lnk.*"
+  }
+
+  It "warns about files the app left in the install folder" {
+    Mock Get-GpMsiMissingDependencySummaryLines { New-Item -ItemType File -Path (Join-Path $script:install "cache.db") | Out-Null; @() }
+    Mock Invoke-GpMsiExec {
+      if ($ArgumentList[0] -eq "/x") {
+        $script:state = -1
+        Get-ChildItem -LiteralPath $script:install -Recurse -File | Where-Object Name -ne "cache.db" | Remove-Item
+        return 0
+      }
+      foreach ($path in @("MyApp.exe", "app/MyApp.exe", "runtime/bin/x.dll")) { New-Item -ItemType File -Force -Path (Join-Path $script:install $path) | Out-Null }
+      $script:state = 5
+      return 0
+    }
+    Invoke-GpGuardedValidation | Out-Null
+    $script:warnings | Should -HaveCount 1
+    $script:warnings[0] | Should -BeLike "1 file(s) stay in*cache.db*"
+  }
+
   It "asks Windows Installer nothing, and installs nothing, on a dry run" {
     $result = Invoke-GpMsiValidation -Context ([pscustomobject]@{ Manifest = @{}; ManifestPath = "test.json" }) -DryRun -LogPath $script:log
 
     $result.Mode | Should -Be "dry-run"
     $script:msiexec.Count | Should -Be 0
     Should -Invoke Get-GpMsiPackageProperty -Times 0 -Exactly
+  }
+}
+
+Describe "What an installed MSI registers" {
+  BeforeAll {
+    $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../.."))
+    . (Join-Path $script:repoRoot "scripts/lib/core.ps1")
+    . (Join-Path $script:repoRoot "backends/msi/lib/msi.ps1")
+  }
+
+  BeforeEach {
+    $script:folder = Join-Path ([System.IO.Path]::GetTempPath()) ("gp msireg " + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $script:folder | Out-Null
+    $script:launcher = Join-Path $script:folder "MyApp.exe"
+    foreach ($name in @("MyApp.exe", "My App.lnk")) { Set-Content -LiteralPath (Join-Path $script:folder $name) -Value "x" }
+    $script:command = '"{0}" "%1"' -f $script:launcher
+    $script:values = @{
+      "HKEY_CURRENT_USER\Software\Classes\myapp\shell\open\command" = $script:command
+      "HKEY_CURRENT_USER\Software\Classes\Applications\MyApp.exe\shell\open\command" = $script:command
+    }
+    Mock Get-GpMsiRegistryValue { $script:values[$Key] }
+    Mock Get-GpMsiProgramsFolder { $script:folder }
+    $script:config = [pscustomobject]@{
+      InstallScope = "perUser"; ShortcutName = "My App"; LauncherFileName = "MyApp.exe"; PackageName = "MyApp"
+      ProductName = "My App"; Manufacturer = "Example"; Summary = ""
+      UrlSchemes = @([pscustomobject]@{ Scheme = "myapp"; Description = "" })
+      FileAssociations = @(@{ kind = "extension"; value = ".my"; description = "" })
+    }
+  }
+
+  AfterEach {
+    Remove-Item -Recurse -Force -LiteralPath $script:folder -ErrorAction SilentlyContinue
+  }
+
+  It "finds the shortcut, the links and the file types, and sees that they are gone" {
+    $registration = Get-GpMsiInstalledRegistration -Config $script:config
+    $registration.Missing | Should -HaveCount 0
+    $registration.Found | Should -HaveCount 3
+    @(Get-GpMsiLeftoverRegistration -Found $registration.Found) | Should -HaveCount 3
+
+    # Another app took the links over: that command isn't ours to have removed.
+    $script:values = @{ "HKEY_CURRENT_USER\Software\Classes\myapp\shell\open\command" = '"C:\Other\other.exe" "%1"' }
+    Remove-Item -LiteralPath (Join-Path $script:folder "My App.lnk")
+    @(Get-GpMsiLeftoverRegistration -Found $registration.Found) | Should -HaveCount 0
+  }
+
+  It "names what is missing or starts something else" {
+    Remove-Item -LiteralPath (Join-Path $script:folder "My App.lnk")
+    $script:values["HKEY_CURRENT_USER\Software\Classes\myapp\shell\open\command"] = '"C:\Gone\MyApp.exe" "%1"'
+    $script:values.Remove("HKEY_CURRENT_USER\Software\Classes\Applications\MyApp.exe\shell\open\command")
+    $registration = Get-GpMsiInstalledRegistration -Config $script:config
+    $registration.Found | Should -HaveCount 0
+    [string]::Join("|", $registration.Missing) | Should -BeLike "the Start menu shortcut*|links of myapp:*Gone*|the Open with entry*"
+  }
+
+  It "asks only for the shortcut of an app with no links or file types, and for a machine-wide one in HKLM" {
+    $script:config.UrlSchemes = @()
+    $script:config.FileAssociations = @()
+    $registration = Get-GpMsiInstalledRegistration -Config $script:config
+    $registration.Missing | Should -HaveCount 0
+    $registration.Found | Should -HaveCount 1
+
+    $script:config.InstallScope = "perMachine"
+    $script:config.UrlSchemes = @([pscustomobject]@{ Scheme = "myapp"; Description = "" })
+    (Get-GpMsiInstalledRegistration -Config $script:config).Missing | Should -BeLike "links of myapp: (HKEY_LOCAL_MACHINE*"
   }
 }

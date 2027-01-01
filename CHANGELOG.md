@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- MSI validation checks the Start menu shortcut, the "Open with" entry and the
+  URL schemes: that they start the installed app, and that uninstalling removes
+  them. It warns about files the app leaves in its install folder.
+
 ## v0.1.35
 
 ### Upgrading
