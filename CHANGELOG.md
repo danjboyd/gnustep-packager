@@ -31,6 +31,11 @@ only for the toolchain's GNUstep libraries, you can remove them.
   path with backslashes only.
 - `collect-sources.ps1` takes several files separated by commas when it is run
   with `pwsh -File`, which passes them as one text.
+- The example workflow for releases with updates published its feed unsigned,
+  and apps refuse an unsigned update. It now has a step for your signing script
+  and checks the result. If you copied it, add both steps.
+- The setup and updater guides cover signed feeds, arm64 AppImages and what MSI
+  validation does to the computer it runs on.
 
 ## v0.1.34
 
